@@ -33,6 +33,8 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private ValueCallback<Uri[]> pendingChooser;
+    private boolean pageReady;
+    private String pendingAuthUrl;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -54,9 +56,17 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
         s.setTextZoom(100);
+        // Sayfa cihazdaki dosyalardan açılıyor; Mecmua sunucusuna (Supabase) istek atabilmesi için gerekli.
+        s.setAllowUniversalAccessFromFileURLs(true);
 
         web.addJavascriptInterface(new Bridge(), "AndroidMecmua");
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                deliverAuth();
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -84,11 +94,35 @@ public class MainActivity extends Activity {
             }
         });
 
+        captureAuth(getIntent());
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
             web.loadUrl(PAGE);
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureAuth(intent);
+        deliverAuth();
+    }
+
+    /** E-postadaki giriş bağlantısı (mecmua://giris#access_token=...) uygulamayı açtığında. */
+    private void captureAuth(Intent intent) {
+        if (intent == null) return;
+        Uri data = intent.getData();
+        if (data != null && "mecmua".equals(data.getScheme())) pendingAuthUrl = data.toString();
+    }
+
+    private void deliverAuth() {
+        if (web == null || !pageReady || pendingAuthUrl == null) return;
+        String url = pendingAuthUrl;
+        pendingAuthUrl = null;
+        web.evaluateJavascript("window.mecmuaAuthCallback && window.mecmuaAuthCallback("
+                + org.json.JSONObject.quote(url) + ")", null);
     }
 
     @Override

@@ -1,34 +1,143 @@
 /* Mecmua — uygulama. Tek sayfa; ekranlar adres çubuğundaki #/... yoluna göre çizilir.
-   Okur, yazar ve editör verisi bu sürümde telefonda (localStorage) saklanır. */
+   İçerik, yazarlar ve editör masası Supabase sunucusundadır. Okur içeriği ayrıca telefonda
+   önbelleğe alınır, böylece internet yokken de son indirilen sayılar okunabilir. */
 (function () {
   'use strict';
 
-  var D = window.MECMUA_DATA;
+  var D = window.MECMUA_DATA;            // bölümler ve ilk açılış için örnek içerik
+  var CFG = window.MECMUA_CONFIG;
   var app = document.getElementById('app');
-  var KEY = 'mecmua.v1';
+  var KEY = 'mecmua.v2', CKEY = 'mecmua.icerik.v2';
 
-  // ------------------------------------------------------------------ durum
-  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  var sb = window.supabase.createClient(CFG.url, CFG.key, {
+    auth: { flowType: 'implicit', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true, storageKey: 'mecmua-oturum' }
+  });
+
+  // ------------------------------------------------------------------ yerel ayarlar
   function defaults() {
-    return {
-      onboarded: false, role: 'okur', saved: [], follows: [], history: [],
-      recent: ['yavaş sinema', 'kampüs radyosu', 'Elif Yılmaz'],
-      textSize: 0, notif: false, deskFilter: 'hepsi', writerTab: 'hepsi',
-      desk: clone(D.desk), extraIssues: [], extraArticles: {}, seq: 1
-    };
+    return { onboarded: false, saved: [], follows: [], history: [],
+      recent: ['yavaş sinema', 'kampüs radyosu', 'Elif Yılmaz'], textSize: 0, notif: false,
+      deskFilter: 'hepsi', writerTab: 'hepsi', loginEmail: '' };
   }
   var S;
   try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { S = null; }
-  if (!S || !S.desk) S = defaults();
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
-    catch (e) { toast('Telefonda yer kalmadı; görseli daha küçük seçmeyi dene.'); return false; }
-  }
+  if (!S) S = defaults();
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* dolu */ } }
   function applyTextSize() {
     document.documentElement.classList.remove('ts-1', 'ts-2');
     if (S.textSize) document.documentElement.classList.add('ts-' + S.textSize);
   }
   applyTextSize();
+
+  // ------------------------------------------------------------------ içerik (okur)
+  var C;
+  function sampleContent() {
+    return { authors: D.authors, articles: D.articles, issues: D.issues, columnists: D.columnists, from: 'ornek' };
+  }
+  try { C = JSON.parse(localStorage.getItem(CKEY) || 'null'); } catch (e) { C = null; }
+  if (!C || !C.issues || !C.issues.length) C = sampleContent();
+
+  function loadContent() {
+    return Promise.all([
+      sb.from('authors').select('*'),
+      sb.from('issues').select('*').order('no', { ascending: false }),
+      sb.from('articles').select('*')
+    ]).then(function (r) {
+      for (var i = 0; i < r.length; i++) if (r[i].error) throw r[i].error;
+      var authors = {}, cols = [], articles = {};
+      r[0].data.forEach(function (a) {
+        authors[a.id] = { name: a.name, column: a.column_name, img: a.img, cls: a.class_info, bio: a.bio, short: a.short };
+        if (a.columnist_order != null) cols.push([a.columnist_order, a.id]);
+      });
+      cols.sort(function (x, y) { return x[0] - y[0]; });
+      r[2].data.forEach(function (a) {
+        articles[a.id] = { id: a.id, section: a.section, issue: a.issue, date: a.date_label, author: a.author, mins: a.mins,
+          title: a.title, dek: a.dek, img: a.img, imgCap: a.img_cap, credit: a.credit, body: a.body, html: a.html, cartoon: a.cartoon };
+      });
+      var issues = r[1].data.map(function (i) {
+        return { no: i.no, date: i.date_label, title: i.title, cover: i.cover, lead: i.lead, items: i.items || [], cartoon: i.cartoon,
+          more: i.more || [], brief: i.brief || [], contents: i.contents || [] };
+      });
+      if (!issues.length) return false;
+      var next = { authors: authors, articles: articles, issues: issues, columnists: cols.map(function (c) { return c[1]; }), from: 'sunucu' };
+      var changed = JSON.stringify(next) !== JSON.stringify(C);
+      C = next;
+      try { localStorage.setItem(CKEY, JSON.stringify(C)); } catch (e) { /* dolu */ }
+      return changed;
+    });
+  }
+
+  // ------------------------------------------------------------------ oturum
+  var ME = { user: null, profile: null, ready: false };
+  function role() { return ME.profile ? ME.profile.role : null; }
+  function isWriter() { return role() === 'yazar' || role() === 'editor'; }
+  function isEditor() { return role() === 'editor'; }
+  function loadProfile() {
+    return sb.auth.getSession().then(function (r) {
+      var s = r.data && r.data.session;
+      ME.user = s ? s.user : null;
+      if (!ME.user) { ME.profile = null; ME.ready = true; return; }
+      return sb.from('profiles').select('*').eq('id', ME.user.id).maybeSingle().then(function (p) {
+        ME.profile = p.data || { id: ME.user.id, email: ME.user.email, role: 'aday' };
+        ME.ready = true;
+      });
+    });
+  }
+  sb.auth.onAuthStateChange(function (ev) {
+    if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT' || ev === 'USER_UPDATED') {
+      loadProfile().then(function () { W = {}; render(false); });
+    }
+  });
+  // e-postadaki bağlantıyla dönüş (Android: mecmua://giris#access_token=...)
+  window.mecmuaAuthCallback = function (url) {
+    var frag = (url.split('#')[1] || url.split('?')[1] || '');
+    var p = {}; frag.split('&').forEach(function (kv) { var a = kv.split('='); if (a[0]) p[a[0]] = decodeURIComponent((a[1] || '').replace(/\+/g, ' ')); });
+    if (p.error_description) { toast('Giriş bağlantısı geçersiz: ' + p.error_description); return; }
+    if (!p.access_token || !p.refresh_token) return;
+    sb.auth.setSession({ access_token: p.access_token, refresh_token: p.refresh_token }).then(function (r) {
+      if (r.error) { toast('Giriş tamamlanamadı: ' + r.error.message); return; }
+      toast('Giriş yapıldı.'); afterLogin();
+    });
+  };
+
+  // ------------------------------------------------------------------ yazar/editör verisi (bellekte)
+  var W = {};          // items, desk, people
+  var loading = {}, retryAt = {};
+  function need(key, loader) {
+    if (W[key] !== undefined) return true;
+    if (!loading[key] && !(retryAt[key] > Date.now())) {
+      loading[key] = true;
+      loader().then(function (v) { W[key] = v; loading[key] = false; render(false); })
+        .catch(function (e) { loading[key] = false; retryAt[key] = Date.now() + 8000; toast(errText(e)); });
+    }
+    return false;
+  }
+  function errText(e) {
+    var m = (e && (e.message || e.error_description)) || String(e);
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return 'İnternet bağlantısı yok gibi görünüyor.';
+    return 'Bir sorun oldu: ' + m;
+  }
+  function q(res) { if (res.error) throw res.error; return res.data; }
+  var ITEM_COLS = '*, profiles(full_name, email, class_info)';
+  function loadMyItems() {
+    return sb.from('items').select(ITEM_COLS).eq('author_id', ME.user.id).order('edited_at', { ascending: false }).then(q).then(indexItems);
+  }
+  function loadDeskItems() {
+    return sb.from('items').select(ITEM_COLS).in('status', ['editorde', 'incelemede', 'onaylandi', 'duzeltme'])
+      .order('sent_at', { ascending: false, nullsFirst: false }).then(q).then(indexItems);
+  }
+  function indexItems(rows) { var m = { order: [] }; rows.forEach(function (r) { m[r.id] = r; m.order.push(r.id); }); return m; }
+  function loadItem(id) { return sb.from('items').select(ITEM_COLS).eq('id', id).maybeSingle().then(q); }
+  function loadDesk() { return sb.from('desk').select('*').eq('id', 1).maybeSingle().then(q); }
+  function loadPeople() { return sb.from('profiles').select('*').in('role', ['aday', 'yazar']).order('created_at', { ascending: false }).then(q); }
+  function cachedItem(id) {
+    var key = 'item:' + id;
+    if (W[key] !== undefined) return W[key];
+    need(key, function () { return loadItem(id); });
+    return undefined;
+  }
+  function setItem(row) { W['item:' + row.id] = row; ['mine', 'desk'].forEach(function (k) { if (W[k] && W[k][row.id]) W[k][row.id] = row; }); }
+  function itemName(it) { return (it.profiles && (it.profiles.full_name || it.profiles.email)) || 'Yazar'; }
 
   // ------------------------------------------------------------------ yardımcılar
   function esc(s) {
@@ -39,11 +148,11 @@
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   function sec(slug) { return D.sections.filter(function (s) { return s.slug === slug; })[0] || D.sections[0]; }
-  function author(id) { return D.authors[id] || { name: id || 'Bilinmeyen', cls: '', bio: '', short: '' }; }
-  function issues() { return S.extraIssues.concat(D.issues); }
-  function currentIssue() { return issues()[0]; }
-  function issueByNo(n) { return issues().filter(function (i) { return String(i.no) === String(n); })[0]; }
-  function art(id) { var a = D.articles[id] || S.extraArticles[id]; if (a && !a.id) a.id = id; return a; }
+  function author(id) { return C.authors[id] || { name: 'Mecmua yazarı', cls: '', bio: '', short: '' }; }
+  function issues() { return C.issues; }
+  function currentIssue() { return C.issues[0]; }
+  function issueByNo(n) { return C.issues.filter(function (i) { return String(i.no) === String(n); })[0]; }
+  function art(id) { var a = C.articles[id]; if (a && !a.id) a.id = id; return a; }
   function allArticles() {
     var out = [];
     issues().forEach(function (iss) { (iss.contents || []).forEach(function (c) { var a = art(c[1]); if (a) out.push(a); }); });
@@ -52,24 +161,24 @@
   function trUpper(s) { return String(s).toLocaleUpperCase('tr-TR'); }
   function trLower(s) { return String(s).toLocaleLowerCase('tr-TR'); }
   var MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
-  function today() { var d = new Date(); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
-  function nowStamp() { var d = new Date(); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ', ' + ('0' + d.getHours()).slice(-2) + '.' + ('0' + d.getMinutes()).slice(-2); }
-  function addDays(label, n) {
-    var p = label.split(' '); var d = new Date(+p[2], MONTHS.indexOf(p[1]), +p[0] + n);
-    return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+  function fmtDate(iso) { if (!iso) return '—'; var d = new Date(iso); return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
+  function fmtStamp(iso) {
+    if (!iso) return '—'; var d = new Date(iso);
+    return d.getDate() + ' ' + MONTHS[d.getMonth()] + ', ' + ('0' + d.getHours()).slice(-2) + '.' + ('0' + d.getMinutes()).slice(-2);
   }
+  function fmtDay(ymd) { if (!ymd) return ''; var p = String(ymd).split('-'); return (+p[2]) + ' ' + MONTHS[+p[1] - 1] + ' ' + p[0]; }
   function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
   function words(html) {
     var t = document.createElement('div'); t.innerHTML = html || '';
     var s = (t.textContent || '').trim(); return s ? s.split(/\s+/).length : 0;
   }
   function minutes(n) { return Math.max(1, Math.round(n / 200)); }
-
   var toastTimer;
   function toast(msg) {
     var t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3000);
   }
+  function busy(btn, on) { if (!btn) return; btn.disabled = !!on; btn.style.opacity = on ? '.5' : ''; }
 
   // ------------------------------------------------------------------ simgeler
   var I = {
@@ -93,22 +202,14 @@
   var depth = 0, navigating = false, scrollMemo = {};
   function go(path) { navigating = true; depth++; location.hash = '#' + path; }
   function replace(path) { navigating = true; location.replace('#' + path); }
-  function back(fallback) {
-    if (depth > 0) { history.back(); }
-    else { replace(fallback || '/'); }
-  }
+  function back(fallback) { if (depth > 0) history.back(); else replace(fallback || '/'); }
   window.addEventListener('hashchange', function () {
     if (!navigating) depth = Math.max(0, depth - 1);
     var wasNav = navigating; navigating = false;
     render(wasNav);
   });
-  var lastHash = location.hash;
-  window.addEventListener('scroll', function () { scrollMemo[lastHash] = window.scrollY; }, { passive: true });
-
-  function route() {
-    var h = location.hash.replace(/^#\/?/, '');
-    return h.split('/').filter(Boolean).map(decodeURIComponent);
-  }
+  window.addEventListener('scroll', function () { scrollMemo[location.hash] = window.scrollY; }, { passive: true });
+  function route() { return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent); }
 
   function topbar(title, opts) {
     opts = opts || {};
@@ -124,12 +225,13 @@
       return '<a href="#' + t[1] + '" data-tab="' + t[1] + '" class="' + (active === t[0] ? 'on' : '') + '">' + I[t[0]] + '<span>' + t[2] + '</span></a>';
     }).join('') + '</nav>';
   }
-  function avatar(id, size) {
-    var a = author(id), cls = 'avatar' + (size ? ' s' + size : '');
-    if (a.img) return '<img class="' + cls + '" src="' + a.img + '" alt="">';
-    var ini = a.name.split(' ').map(function (p) { return p.charAt(0); }).join('').slice(0, 2);
-    return '<span class="' + cls + '">' + esc(ini) + '</span>';
+  function initials(name) { return String(name || '?').split(/\s+/).map(function (p) { return p.charAt(0); }).join('').slice(0, 2).toLocaleUpperCase('tr-TR'); }
+  function avatar(id, size, nameOverride) {
+    var a = C.authors[id], cls = 'avatar' + (size ? ' s' + size : '');
+    if (a && a.img) return '<img class="' + cls + '" src="' + esc(a.img) + '" alt="">';
+    return '<span class="' + cls + '">' + esc(initials(nameOverride || (a && a.name))) + '</span>';
   }
+  function loadingBox(text) { return '<div class="empty mt16"><p class="ui14 muted" style="margin:0">' + esc(text || 'Yükleniyor…') + '</p></div>'; }
 
   // ------------------------------------------------------------------ yazı gövdesi
   function blocksToHtml(body) {
@@ -141,31 +243,27 @@
     }).join('');
   }
   var ALLOWED = { P: 1, H3: 1, B: 1, STRONG: 1, I: 1, EM: 1, BLOCKQUOTE: 1, A: 1, FIGURE: 1, FIGCAPTION: 1, IMG: 1, BR: 1 };
+  var IMG_OK = /^(data:image\/|img\/|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/)/i;
   function sanitize(html) {
     var tpl = document.createElement('template'); tpl.innerHTML = html || '';
-    (function clean(node) {
-      $all('*', node).reverse().forEach(function (el) {
-        var tag = el.tagName;
-        if (tag === 'DIV' || tag === 'H1' || tag === 'H2' || tag === 'H4') {
-          var rep = document.createElement(tag === 'DIV' ? 'P' : 'H3');
-          while (el.firstChild) rep.appendChild(el.firstChild);
-          el.parentNode.replaceChild(rep, el); el = rep; tag = rep.tagName;
-        }
-        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT') { el.remove(); return; }
-        if (!ALLOWED[tag]) {
-          var parent = el.parentNode; while (el.firstChild) parent.insertBefore(el.firstChild, el); parent.removeChild(el); return;
-        }
-        Array.prototype.slice.call(el.attributes).forEach(function (at) {
-          var ok = (tag === 'A' && at.name === 'href' && /^https?:\/\//i.test(at.value)) ||
-                   (tag === 'IMG' && at.name === 'src' && /^(data:image\/|img\/)/i.test(at.value));
-          if (!ok) el.removeAttribute(at.name);
-        });
-        if (tag === 'IMG' && !el.getAttribute('src')) el.remove();
+    $all('*', tpl.content).reverse().forEach(function (el) {
+      var tag = el.tagName;
+      if (tag === 'DIV' || tag === 'H1' || tag === 'H2' || tag === 'H4') {
+        var rep = document.createElement(tag === 'DIV' ? 'P' : 'H3');
+        while (el.firstChild) rep.appendChild(el.firstChild);
+        el.parentNode.replaceChild(rep, el); el = rep; tag = rep.tagName;
+      }
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT') { el.remove(); return; }
+      if (!ALLOWED[tag]) { var parent = el.parentNode; while (el.firstChild) parent.insertBefore(el.firstChild, el); parent.removeChild(el); return; }
+      Array.prototype.slice.call(el.attributes).forEach(function (at) {
+        var ok = (tag === 'A' && at.name === 'href' && /^https?:\/\//i.test(at.value)) || (tag === 'IMG' && at.name === 'src' && IMG_OK.test(at.value));
+        if (!ok) el.removeAttribute(at.name);
       });
-    })(tpl.content);
+      if (tag === 'IMG' && !el.getAttribute('src')) el.remove();
+    });
     return tpl.innerHTML;
   }
-  function articleHtml(a) { return a.html != null ? sanitize(a.html) : blocksToHtml(a.body); }
+  function articleHtml(a) { return a.html != null && a.html !== '' ? sanitize(a.html) : blocksToHtml(a.body); }
   function addEndmark(root) {
     var ps = $all(':scope > p', root); var last = ps[ps.length - 1];
     if (last) last.insertAdjacentHTML('beforeend', '<span class="endmark">■</span>');
@@ -177,272 +275,288 @@
     var s = sec(a.section);
     return '<a class="item" href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '">' +
       (opts.num ? '<span class="num">' + esc(opts.num) + '</span>' : '') +
-      '<div class="grow gap4"><div class="label">' + esc(s.label) + '</div>' +
+      '<div class="grow gap4"><div class="label">' + esc(opts.label || s.label) + '</div>' +
       '<h3 class="h18">' + esc(a.title) + '</h3>' +
       '<div class="meta">' + (opts.meta || ('Yazan: ' + esc(author(a.author).name))) + '</div></div>' +
-      (opts.thumb && a.img ? '<img class="thumb" src="' + a.img + '" alt="">' : '') + '</a>';
+      (opts.thumb && a.img ? '<img class="thumb" src="' + esc(a.img) + '" alt="">' : '') + '</a>';
   }
   function byline(a, extra) {
-    return '<div class="row mt16">' + avatar(a.author, 48) + '<div class="grow"><div class="ui14" style="font-weight:500">' + (a.cartoon ? 'Çizen: ' : 'Yazan: ') + esc(author(a.author).name) + '</div>' +
-      '<div class="meta">' + esc(extra || (a.date + ' · ' + a.mins + ' dk okuma')) + '</div></div></div>';
+    var name = a.authorName || author(a.author).name;
+    return '<div class="row mt16">' + avatar(a.author, 48, name) + '<div class="grow"><div class="ui14" style="font-weight:500">' +
+      (a.cartoon ? 'Çizen: ' : 'Yazan: ') + esc(name) + '</div><div class="meta">' + esc(extra || (a.date + ' · ' + a.mins + ' dk okuma')) + '</div></div></div>';
   }
   function emptyBox(title, text) {
     return '<div class="empty"><div class="h20">' + esc(title) + '</div><p class="muted ui14" style="margin:6px 0 0">' + esc(text) + '</p></div>';
   }
 
-  // ================================================================== EKRANLAR
-
-  // 01 · Açılış
+  // ================================================================== OKUR EKRANLARI
   function vSplash() {
     return '<div class="splash"><div class="dot"></div><div class="masthead">Mecmua</div>' +
       '<p class="dek sm mt12" style="max-width:240px">Öğrencilerin kaleminden, haftanın hikâyeleri</p>' +
       '<div class="foot label">Haftalık öğrenci dergisi</div></div>';
   }
-
-  // 02 · Hoş geldin
   function vWelcome() {
     return '<div class="screen pad" style="padding-top:28px">' +
       '<div class="masthead" style="font-size:40px">Mecmua</div><div class="label mt8">Yeni Medya ve İletişim</div>' +
-      '<hr class="rule mt16">' +
-      '<img class="mt24" src="img/bench.jpg" alt="" style="width:100%;aspect-ratio:3/2;object-fit:cover">' +
-      '<h1 class="h24 mt24">Mecmua’ya hoş geldin</h1>' +
-      '<p class="dek sm mt8">Kampüsten hayata, her hafta öğrencilerin yazdığı yeni hikâyeler.</p>' +
+      '<hr class="rule mt16"><img class="mt24" src="img/bench.jpg" alt="" style="width:100%;aspect-ratio:3/2;object-fit:cover">' +
+      '<h1 class="h24 mt24">Mecmua’ya hoş geldin</h1><p class="dek sm mt8">Kampüsten hayata, her hafta öğrencilerin yazdığı yeni hikâyeler.</p>' +
       '<div class="gap12 mt24"><button class="btn primary block" data-act="asReader">Okur olarak devam et</button>' +
-      '<button class="btn outline block" data-go="/giris">Yazar girişi (üniversite e-postası)</button></div></div>';
+      '<button class="btn outline block" data-act="toLogin">Yazar girişi (üniversite e-postası)</button></div></div>';
   }
 
-  // Yazar girişi (deneme hesabı)
-  function vLogin() {
-    var me = author(S.desk.me);
-    return topbar('Yazar girişi', { back: '/hosgeldin' }) + '<div class="screen pad" style="padding-top:20px">' +
-      '<div class="label">Yazar defteri</div><h1 class="h32 mt8">Yazar girişi</h1>' +
-      '<p class="dek sm mt8">Mecmua’ya yazmak için üniversite e-postanla giriş yap.</p>' +
-      '<div class="gap16 mt24"><label class="field"><span>Ad soyad</span><input class="input" value="' + esc(me.name) + '" readonly></label>' +
-      '<label class="field"><span>Üniversite e-postası</span><input class="input" value="elif.yilmaz@ogr.kmu.edu.tr" readonly></label></div>' +
-      '<div class="note mt16">Bu deneme sürümünde örnek yazar hesabıyla giriş yapılır. Herkesin kendi hesabıyla yazabilmesi, uygulamaya sunucu bağlandığında açılacak.</div>' +
-      '<button class="btn primary block mt24" data-act="asWriter">Yazar olarak devam et</button></div>';
-  }
-
-  // 03 · Kapak
   function vCover() {
-    var iss = currentIssue(), lead = art(iss.lead);
-    var h = '<header class="cover-head"><div class="masthead">Mecmua</div>' + searchBtn().replace('icon-btn', 'icon-btn') +
-      '<div class="label">Sayı ' + iss.no + ' · ' + esc(trUpper(iss.date)) + '</div></header>';
-    h += '<div class="screen has-nav">';
-    h += '<img class="hero" src="' + iss.cover + '" alt="">';
+    var iss = currentIssue(); if (!iss) return notFound();
+    var lead = art(iss.lead);
+    var h = '<header class="cover-head"><div class="masthead">Mecmua</div>' + searchBtn() +
+      '<div class="label">Sayı ' + iss.no + ' · ' + esc(trUpper(iss.date)) + '</div></header><div class="screen has-nav">';
+    h += '<img class="hero" src="' + esc(iss.cover) + '" alt="">';
     h += '<div class="pad"><div class="row between" style="height:44px;border-bottom:1px solid var(--rule)"><span class="label muted">Haftanın sayısı</span>' +
       '<a class="link" href="#/sayi/' + iss.no + '" data-go="/sayi/' + iss.no + '">Bu sayıyı oku</a></div>';
     if (lead) {
       h += '<a class="gap4" style="display:block;padding:20px 0 24px" href="#/yazi/' + lead.id + '" data-go="/yazi/' + lead.id + '">' +
-        '<div class="label">' + esc(sec(lead.section).label) + '</div>' +
-        '<h2 class="h32 mt8">' + esc(lead.title) + '</h2>' +
-        '<p class="dek mt8">' + esc(lead.dek) + '</p>' +
-        '<div class="meta mt12" style="color:var(--ink)">Yazan: ' + esc(author(lead.author).name) + '</div>' +
-        '<div class="meta">' + lead.mins + ' dk okuma</div></a>';
+        '<div class="label">' + esc(sec(lead.section).label) + '</div><h2 class="h32 mt8">' + esc(lead.title) + '</h2>' +
+        (lead.cartoon ? '' : '<p class="dek mt8">' + esc(lead.dek) + '</p>') +
+        '<div class="meta mt12" style="color:var(--ink)">Yazan: ' + esc(author(lead.author).name) + '</div><div class="meta">' + lead.mins + ' dk okuma</div></a>';
     }
-    h += '<hr class="rule"><h2 class="h24 mt24">Bu Sayıda</h2><div class="list mt8">' +
-      (iss.items || []).map(function (id) { var a = art(id); return a ? articleRow(a, { thumb: true }) : ''; }).join('') + '</div>';
-    h += '<hr class="rule mt16"><h2 class="h24 mt24">Köşe Yazarları</h2><div class="col-row mt16">' +
-      D.columnists.map(function (id) {
+    var items = (iss.items || []).map(art).filter(Boolean);
+    if (items.length) h += '<hr class="rule"><h2 class="h24 mt24">Bu Sayıda</h2><div class="list mt8">' + items.map(function (a) { return articleRow(a, { thumb: true }); }).join('') + '</div>';
+    var cols = (C.columnists || []).filter(function (id) { return C.authors[id]; });
+    if (cols.length) {
+      h += '<hr class="rule mt16"><h2 class="h24 mt24">Köşe Yazarları</h2><div class="col-row mt16">' + cols.map(function (id) {
         var a = author(id);
         return '<a href="#/yazar/' + id + '" data-go="/yazar/' + id + '">' + avatar(id, 56) +
-          '<span class="ui14" style="font-weight:500;font-family:var(--serif);font-size:15px">' + esc(a.name) + '</span><span class="meta">' + esc(a.column) + '</span></a>';
+          '<span style="font-weight:500;font-family:var(--serif);font-size:15px">' + esc(a.name) + '</span><span class="meta">' + esc(a.column || '') + '</span></a>';
       }).join('') + '</div>';
+    }
     var c = art(iss.cartoon);
     if (c) {
-      h += '<hr class="rule mt24"><h2 class="h24 mt24">Haftanın Karikatürü</h2>' +
-        '<a href="#/yazi/' + c.id + '" data-go="/yazi/' + c.id + '" style="display:block" class="mt16"><img class="wide-img" src="' + c.img + '" alt="">' +
+      h += '<hr class="rule mt24"><h2 class="h24 mt24">Haftanın Karikatürü</h2><a href="#/yazi/' + c.id + '" data-go="/yazi/' + c.id + '" style="display:block" class="mt16">' +
+        (c.img ? '<img class="wide-img" src="' + esc(c.img) + '" alt="">' : '') +
         '<p class="dek sm mt12" style="color:var(--ink)">' + esc(c.imgCap || ('“' + c.title + '”')) + '</p><div class="caption">Çizim: ' + esc(author(c.author).name) + '</div></a>';
     }
-    if (iss.more && iss.more.length) {
-      h += '<hr class="rule mt24"><h2 class="h24 mt24">Ayrıca</h2><div class="list mt8">' +
-        iss.more.map(function (id) { var a = art(id); return a ? articleRow(a, { thumb: true }) : ''; }).join('') + '</div>';
-    }
+    var more = (iss.more || []).map(art).filter(Boolean);
+    if (more.length) h += '<hr class="rule mt24"><h2 class="h24 mt24">Ayrıca</h2><div class="list mt8">' + more.map(function (a) { return articleRow(a, { thumb: true }); }).join('') + '</div>';
     if (iss.brief && iss.brief.length) {
-      h += '<hr class="rule mt16"><h2 class="h24 mt24">Kampüsten Kısa Kısa</h2><div class="gap16 mt16">' +
-        iss.brief.map(function (b) { return '<div><div class="h18" style="font-size:16px">' + esc(b[0]) + '</div><p class="ui14 muted" style="margin:2px 0 0">' + esc(b[1]) + '</p></div>'; }).join('') + '</div>';
+      h += '<hr class="rule mt16"><h2 class="h24 mt24">Kampüsten Kısa Kısa</h2><div class="gap16 mt16">' + iss.brief.map(function (b) {
+        return '<div><div class="h18" style="font-size:16px">' + esc(b[0]) + '</div><p class="ui14 muted" style="margin:2px 0 0">' + esc(b[1]) + '</p></div>';
+      }).join('') + '</div>';
     }
-    h += '</div></div>' + nav('kapak');
-    return h;
+    return h + '</div></div>' + nav('kapak');
   }
 
-  // 04 · Yazı
   function vArticle(id) {
-    var a = art(id);
-    if (!a) return notFound();
+    var a = art(id); if (!a) return notFound();
     if (S.history[0] !== id) { S.history = [id].concat(S.history.filter(function (x) { return x !== id; })).slice(0, 20); save(); }
     var saved = S.saved.indexOf(id) >= 0;
     var right = '<button class="act' + (saved ? ' on' : '') + '" data-act="save" data-id="' + id + '">' + (saved ? I.kaydetDolu : I.kaydet) + '<span>' + (saved ? 'Kaydedildi' : 'Kaydet') + '</span></button>' +
       '<button class="act" data-act="share" data-id="' + id + '">' + I.paylas + '<span>Paylaş</span></button>' +
       '<button class="act" data-act="textsize" style="font-family:var(--serif);font-size:16px">Aa</button>';
-    var h = topbar('', { back: '/', right: right, progress: true });
-    h += articleBody(a, {});
+    var h = topbar('', { back: '/', right: right, progress: true }) + articleBody(a, {});
     var iss = issueByNo(a.issue);
     var more = iss ? (iss.contents || []).map(function (c) { return art(c[1]); }).filter(function (x) { return x && x.id !== id && !x.cartoon; }).slice(0, 3) : [];
     if (more.length) h += '<div class="pad"><hr class="rule mt8"><h2 class="h24 mt24">Bu sayıdan</h2><div class="list mt8">' + more.map(function (x) { return articleRow(x); }).join('') + '</div></div>';
     return '<div class="screen">' + h + '</div>';
   }
   function articleBody(a, o) {
-    var s = sec(a.section), au = author(a.author);
+    var s = sec(a.section), au = C.authors[a.author];
     var h = '<article><div class="pad" style="padding-top:20px"><div class="label">' + esc(s.label) + '</div>' +
-      '<h1 class="h32 mt8">' + esc(a.title) + '</h1>' +
-      (a.cartoon ? '' : '<p class="dek mt12" id="dek">' + (o.dekHtml || esc(a.dek)) + '</p>') + (o.afterDek || '') +
-      byline(a, o.bylineExtra) + '</div>';
-    if (a.img) h += '<figure style="margin:20px 0 0"><img class="' + (a.cartoon ? 'wide-img' : 'art-img') + '" src="' + a.img + '" alt="">' +
-      '<figcaption class="pad caption">' + esc(a.imgCap || '') + (a.credit ? '<br>' + esc(/:/.test(a.credit) ? a.credit : 'Çizim: ' + a.credit) : '') + '</figcaption></figure>';
+      '<h1 class="h32 mt8">' + esc(a.title || 'Başlıksız yazı') + '</h1>' +
+      (a.cartoon ? '' : '<p class="dek mt12" id="dek">' + (o.dekHtml || esc(a.dek)) + '</p>') + (o.afterDek || '') + byline(a, o.bylineExtra) + '</div>';
+    if (a.img) h += '<figure style="margin:20px 0 0"><img class="' + (a.cartoon ? 'wide-img' : 'art-img') + '" src="' + esc(a.img) + '" alt="">' +
+      '<figcaption class="pad caption">' + esc(a.imgCap || '') + (a.credit ? '<br>' + esc(a.credit) : '') + '</figcaption></figure>';
     if (!a.cartoon) h += '<div class="pad mt24"><div class="prose" id="prose">' + (o.bodyHtml || articleHtml(a)) + '</div></div>';
-    if (!o.noAuthorBox && au && D.authors[a.author]) {
+    if (!o.noAuthorBox && au) {
       h += '<div class="pad mt16"><div class="card row" style="align-items:flex-start">' + avatar(a.author, 48) +
-        '<div class="grow gap4"><div class="h18">' + esc(au.name) + '</div><p class="ui14 muted" style="margin:0">' + esc(au.short) + '</p>' +
+        '<div class="grow gap4"><div class="h18">' + esc(au.name) + '</div><p class="ui14 muted" style="margin:0">' + esc(au.short || '') + '</p>' +
         '<a class="link" href="#/yazar/' + a.author + '" data-go="/yazar/' + a.author + '">Yazarın diğer yazıları</a></div></div></div>';
     }
     return h + '</article>';
   }
 
-  // 05 · Bölümler
   function vSections() {
     var h = topbar('Bölümler', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
       '<div class="label">Dergi rehberi</div><h1 class="h32 mt8">Bölümler</h1><p class="dek mt8">Haberden karikatüre, Mecmua’nın sekiz bölümü.</p><div class="list mt16">';
+    var all = allArticles();
     D.sections.forEach(function (s) {
-      var latest = allArticles().filter(function (a) { return a.section === s.slug; })[0];
+      var latest = all.filter(function (a) { return a.section === s.slug; })[0];
       h += '<a class="item" href="#/bolum/' + s.slug + '" data-go="/bolum/' + s.slug + '"><span class="num sm" style="padding-top:4px">' + s.no + '</span>' +
         '<div class="grow gap4"><div class="h20">' + esc(s.name) + '</div><div class="ui14 muted">' + esc(s.desc) + '</div>' +
         (latest ? '<div class="meta" style="color:var(--ink);font-family:var(--serif);font-size:14px;line-height:19px;margin-top:6px">' + esc(latest.title) + '</div>' : '') + '</div>' +
-        '<img class="thumb tall" src="' + (latest && latest.img || s.img) + '" alt=""></a>';
+        '<img class="thumb tall" src="' + esc(latest && latest.img || s.img) + '" alt=""></a>';
     });
     return h + '</div></div>' + nav('bolumler');
   }
-
-  // 06 · Bölüm sayfası
   function vSection(slug) {
-    var s = sec(slug);
-    var list = allArticles().filter(function (a) { return a.section === s.slug; });
+    var s = sec(slug), list = allArticles().filter(function (a) { return a.section === s.slug; });
     return topbar('Bölüm', { back: '/bolumler' }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
       '<div class="label">Bölüm ' + s.no + '</div><h1 class="h32 mt8">' + esc(s.name) + '</h1><p class="dek mt8">' + esc(s.desc) + '</p>' +
-      '<img class="wide-img mt16" style="aspect-ratio:312/150" src="' + (list[0] && list[0].img || s.img) + '" alt="">' +
+      '<img class="wide-img mt16" style="aspect-ratio:312/150" src="' + esc(list[0] && list[0].img || s.img) + '" alt="">' +
       '<h2 class="h24 mt24">Son Yazılar</h2><div class="list mt8">' +
       (list.length ? list.map(function (a) { return articleRow(a, { meta: 'Yazan: ' + esc(author(a.author).name) + ' · ' + esc(a.date) }); }).join('') : emptyBox('Henüz yazı yok', 'Bu bölümün ilk yazısı yakında.')) +
       '</div></div>' + nav('bolumler');
   }
-
-  // 07 · Köşe yazarı
   function vAuthor(id) {
-    var a = author(id), list = allArticles().filter(function (x) { return x.author === id; });
-    var fol = S.follows.indexOf(id) >= 0;
+    var a = author(id), list = allArticles().filter(function (x) { return x.author === id; }), fol = S.follows.indexOf(id) >= 0;
     return topbar(a.column ? 'Köşe yazarı' : 'Yazar', { back: '/' }) + '<div class="screen pad" style="padding-top:24px">' +
       avatar(id, 96) + (a.column ? '<div class="label mt16">' + esc(a.column) + '</div>' : '<div class="mt16"></div>') +
-      '<h1 class="h32 mt8">' + esc(a.name) + '</h1><p class="dek sm mt8">' + esc(a.bio) + '</p>' +
-      '<div class="meta mt8">' + esc(a.cls) + '</div>' +
+      '<h1 class="h32 mt8">' + esc(a.name) + '</h1>' + (a.bio ? '<p class="dek sm mt8">' + esc(a.bio) + '</p>' : '') +
+      (a.cls ? '<div class="meta mt8">' + esc(a.cls) + '</div>' : '') +
       '<button class="btn ' + (fol ? 'dark' : 'outline') + ' sm mt16" data-act="follow" data-id="' + id + '">' + (fol ? 'Takip ediliyor' : 'Takip et') + '</button>' +
       '<h2 class="h24 mt32">Yazıları</h2><div class="list mt8">' +
-      list.map(function (x) { return articleRow(x, { meta: esc(x.date) }).replace('<div class="label">' + esc(sec(x.section).label) + '</div>', '<div class="label">' + esc(trUpper(a.column || sec(x.section).name)) + '</div>'); }).join('') +
+      (list.length ? list.map(function (x) { return articleRow(x, { meta: esc(x.date), label: trUpper(a.column || sec(x.section).name) }); }).join('') : emptyBox('Henüz yazı yok', 'Yayımlanan yazıları burada görünecek.')) +
       '</div></div>';
   }
-
-  // 08 · Arşiv
   function vArchive() {
     var past = issues().slice(1);
     return topbar('Arşiv', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
       '<div class="label">Dergi arşivi</div><h1 class="h32 mt8">Eski Sayılar</h1><p class="dek mt8">Her sayı, kampüsten başka bir hikâye.</p>' +
-      '<div class="issue-grid mt24">' + past.map(function (i) {
+      (past.length ? '<div class="issue-grid mt24">' + past.map(function (i) {
         return '<a class="issue-card" href="#/sayi/' + i.no + '" data-go="/sayi/' + i.no + '"><div class="mini"><span class="masthead">Mecmua</span><span>' + i.no + '</span></div>' +
-          '<img src="' + i.cover + '" alt=""><div class="h18 mt8">' + esc(i.title) + '</div><div class="meta mt4">Sayı ' + i.no + ' · ' + esc(i.date) + '</div></a>';
-      }).join('') + '</div></div>' + nav('arsiv');
+          '<img src="' + esc(i.cover) + '" alt=""><div class="h18 mt8">' + esc(i.title) + '</div><div class="meta mt4">Sayı ' + i.no + ' · ' + esc(i.date) + '</div></a>';
+      }).join('') + '</div>' : '<div class="mt24">' + emptyBox('Arşiv henüz boş', 'Yeni sayı çıktıkça eski sayılar burada toplanır.') + '</div>') +
+      '</div>' + nav('arsiv');
   }
-
-  // 09 · İçindekiler
   function vIssue(no) {
     var i = issueByNo(no); if (!i) return notFound();
     return topbar('Sayı ' + i.no, { back: '/arsiv' }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
       '<div class="label">Sayı ' + i.no + ' · ' + esc(trUpper(i.date)) + '</div><h1 class="h32 mt8">İçindekiler</h1><p class="dek mt8">' + esc(i.title) + '</p>' +
-      '<img class="wide-img mt16" style="aspect-ratio:312/142" src="' + i.cover + '" alt=""><div class="list mt8">' +
+      '<img class="wide-img mt16" style="aspect-ratio:312/142" src="' + esc(i.cover) + '" alt=""><div class="list mt8">' +
       (i.contents || []).map(function (c) { var a = art(c[1]); return a ? articleRow(a, { num: c[0], meta: esc(author(a.author).name) }) : ''; }).join('') +
-      '</div></div>' + nav(i.no === currentIssue().no ? 'kapak' : 'arsiv');
+      '</div></div>' + nav(currentIssue() && i.no === currentIssue().no ? 'kapak' : 'arsiv');
   }
-
-  // 10 · Arama
   function vSearch() {
     return topbar('Arama', { back: '/' }) + '<div class="screen pad" style="padding-top:20px">' +
       '<div class="label">Dergide ara</div><h1 class="h32 mt8">Arama</h1><p class="dek mt8">Arşivdeki yazıları, yazarları ve konuları keşfet.</p>' +
-      '<input class="input mt16" id="q" type="search" placeholder="Yazı, yazar ya da konu ara" autocomplete="off" enterkeyhint="search">' +
-      '<div id="results"></div></div>';
+      '<input class="input mt16" id="q" type="search" placeholder="Yazı, yazar ya da konu ara" autocomplete="off" enterkeyhint="search"><div id="results"></div></div>';
   }
-  function searchResults(q) {
+  function searchResults(qs) {
     var box = $('#results'); if (!box) return;
-    q = trLower(q.trim());
-    if (!q) {
+    qs = trLower(qs.trim());
+    if (!qs) {
       box.innerHTML = '<h2 class="h24 mt24">Son Aramalar</h2><div class="list mt8">' +
-        S.recent.map(function (r) { return '<button class="item" style="width:100%;text-align:left;align-items:center" data-act="searchFor" data-q="' + esc(r) + '"><span class="grow ui14" style="font-size:16px">' + esc(r) + '</span>' + I.disari + '</button>'; }).join('') +
+        S.recent.map(function (r) { return '<button class="item" style="width:100%;text-align:left;align-items:center" data-act="searchFor" data-q="' + esc(r) + '"><span class="grow" style="font-size:16px">' + esc(r) + '</span>' + I.disari + '</button>'; }).join('') +
         '</div><h2 class="h24 mt24">Popüler Konular</h2><div class="row mt16" style="flex-wrap:wrap;gap:8px">' +
         ['Kampüs', 'Sinema', 'Ekran kültürü', 'Radyo', 'Röportaj', 'Fotoğraf'].map(function (t) { return '<button class="chip" data-act="searchFor" data-q="' + t + '">' + t + '</button>'; }).join('') + '</div>';
       return;
     }
+    var tmp = document.createElement('div');
     var res = allArticles().filter(function (a) {
-      var hay = trLower([a.title, a.dek, author(a.author).name, sec(a.section).name, (a.body || []).join(' ')].join(' '));
-      return q.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
+      tmp.innerHTML = a.html || '';
+      var hay = trLower([a.title, a.dek, author(a.author).name, sec(a.section).name, (a.body || []).join(' '), tmp.textContent].join(' '));
+      return qs.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
     });
     box.innerHTML = '<div class="meta mt16">' + res.length + ' sonuç</div><div class="list mt8">' +
       (res.length ? res.map(function (a) { return articleRow(a, { thumb: true }); }).join('') : emptyBox('Sonuç bulunamadı', 'Başka bir kelimeyle dene.')) + '</div>';
   }
-  function rememberSearch(q) {
-    q = q.trim(); if (!q) return;
-    S.recent = [q].concat(S.recent.filter(function (r) { return trLower(r) !== trLower(q); })).slice(0, 5); save();
+  function rememberSearch(qs) {
+    qs = qs.trim(); if (!qs) return;
+    S.recent = [qs].concat(S.recent.filter(function (r) { return trLower(r) !== trLower(qs); })).slice(0, 5); save();
   }
 
-  // 11 · Profil
   function vProfile() {
-    var roleName = { okur: 'Okur hesabı', yazar: 'Yazar hesabı', editor: 'Editör hesabı' }[S.role];
+    var p = ME.profile;
+    var roleName = !p ? 'Okur hesabı' : { aday: 'Yazar başvurusu', yazar: 'Yazar hesabı', editor: 'Editör hesabı', reddedildi: 'Okur hesabı' }[p.role];
     var h = topbar('Profil', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
       '<div class="label">' + roleName + '</div><h1 class="h32 mt8">Okuma Defterim</h1><p class="dek mt8">Sakladığın yazılar ve takip ettiğin kalemler.</p>';
-    if (S.role === 'editor') h += '<a class="setting mt8" href="#/editor" data-go="/editor" style="color:var(--accent);font-weight:500"><span>Editör masası</span><span class="row" style="gap:4px;color:var(--muted)">Editör ' + I.ileri + '</span></a>';
+    if (isEditor()) h += '<a class="setting mt8" href="#/editor" data-go="/editor" style="color:var(--accent);font-weight:500"><span>Editör masası</span><span class="row" style="gap:4px;color:var(--muted)">Editör ' + I.ileri + '</span></a>';
     h += '<h2 class="h24 mt24">Kaydedilenler</h2><div class="list mt8">' +
       (S.saved.length ? S.saved.map(function (id) { var a = art(id); return a ? articleRow(a, { meta: esc(a.date) + ' · ' + a.mins + ' dk okuma' }) : ''; }).join('') : emptyBox('Henüz kaydettiğin yazı yok', 'Bir yazıyı okurken “Kaydet”e dokun.')) + '</div>';
     h += '<h2 class="h24 mt24">Takip ettiklerim</h2><div class="list mt8">' +
       (S.follows.length ? S.follows.map(function (id) { var a = author(id); return '<a class="item" style="align-items:center" href="#/yazar/' + id + '" data-go="/yazar/' + id + '">' + avatar(id, 48) + '<div class="grow"><div class="h18">' + esc(a.name) + '</div><div class="meta">' + esc(a.column || '') + '</div></div>' + I.ileri + '</a>'; }).join('') : emptyBox('Kimseyi takip etmiyorsun', 'Köşe yazarlarının sayfasından takip edebilirsin.')) + '</div>';
     h += '<h2 class="h24 mt24">Okuma Geçmişi</h2><div class="list mt8">' +
       (S.history.length ? S.history.slice(0, 5).map(function (id) { var a = art(id); return a ? articleRow(a, { meta: 'Son okuma: ' + esc(a.date) }) : ''; }).join('') : emptyBox('Henüz yazı okumadın', 'Okuduğun yazılar burada listelenir.')) + '</div>';
-    h += '<h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
+    h += '<h2 class="h24 mt24">Hesap</h2><div class="mt8">';
+    if (p) {
+      h += '<div class="setting"><span>E-posta</span><span class="muted ui14">' + esc(p.email || '') + '</span></div>' +
+        (p.full_name ? '<div class="setting"><span>Ad soyad</span><span class="muted ui14">' + esc(p.full_name) + '</span></div>' : '') +
+        '<button class="setting" data-act="logout"><span>Çıkış yap</span>' + I.ileri + '</button>';
+    } else {
+      h += '<button class="setting" data-act="toLogin"><span>Yazar girişi</span>' + I.ileri + '</button>';
+    }
+    h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
-      '<button class="setting" data-act="notif"><span>Bildirimler</span><span class="toggle' + (S.notif ? ' on' : '') + '"></span></button>' +
-      '<button class="setting" data-act="role"><span>Hesap türü <span class="tag" style="margin-left:6px">Deneme</span></span><span class="muted">' + { okur: 'Okur', yazar: 'Yazar', editor: 'Editör' }[S.role] + '</span></button>' +
-      '<button class="setting" data-act="reset"><span>Deneme verilerini sıfırla</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.1 · Deneme sürümü. Yazılar ve ayarlar bu telefonda saklanır.</p>';
+      '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
+      '<p class="meta mt24">Mecmua 0.2 · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
-  // ------------------------------------------------------------------ YAZAR
-  var STATUS = {
-    taslak: ['Taslak', ''], editorde: ['Editör inceliyor', 'ink'], incelemede: ['Editör inceliyor', 'ink'],
-    duzeltme: ['Düzeltme istendi', 'red'], onaylandi: ['Onaylandı', 'green'], yayinda: ['Yayımlandı', 'green']
-  };
-  function myItems() {
-    var out = [];
-    Object.keys(S.desk.items).forEach(function (k) { var it = S.desk.items[k]; if (it.author === S.desk.me) { it.id = k; out.push(it); } });
-    return out.reverse();
+  // ================================================================== GİRİŞ
+  var LOGIN = { step: 'email', email: '', sentAt: 0 };
+  function vLogin() {
+    if (ME.user && ME.profile && !ME.profile.full_name) LOGIN.step = 'profil';
+    else if (ME.user) { setTimeout(function () { replace('/yaz'); }, 0); return ''; }
+    var h = topbar('Yazar girişi', { back: '/' }) + '<div class="screen pad" style="padding-top:20px"><div class="label">Yazar defteri</div>';
+    if (LOGIN.step === 'email') {
+      h += '<h1 class="h32 mt8">Yazar girişi</h1><p class="dek sm mt8">Mecmua’ya yazmak için üniversite e-postanla giriş yap. Şifre yok; e-postana bir giriş kodu gelecek.</p>' +
+        '<label class="field mt24"><span>Üniversite e-postası</span><input class="input" id="lemail" type="email" inputmode="email" autocomplete="email" placeholder="ad.soyad@ogr.kmu.edu.tr" value="' + esc(LOGIN.email || S.loginEmail) + '"></label>' +
+        '<button class="btn primary block mt16" data-act="sendCode">Giriş kodu gönder</button>' +
+        '<div class="note mt16">Yeni yazarları editör onaylar. İlk girişinden sonra başvurun editöre iletilir; onaylanınca yazı gönderebilirsin.</div>';
+    } else if (LOGIN.step === 'code') {
+      h += '<h1 class="h32 mt8">Kodu gir</h1><p class="dek sm mt8">' + esc(LOGIN.email) + ' adresine bir e-posta gönderdik. İçindeki kodu yaz ya da e-postadaki bağlantıya bu telefondan dokun.</p>' +
+        '<label class="field mt24"><span>Giriş kodu</span><input class="input" id="lcode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="••••••" style="font-size:24px;letter-spacing:.3em;text-align:center"></label>' +
+        '<button class="btn primary block mt16" data-act="verifyCode">Giriş yap</button>' +
+        '<div class="row between mt16"><button class="link" data-act="changeEmail">E-postayı değiştir</button><button class="link" data-act="sendCode" id="resend">Kodu yeniden gönder</button></div>' +
+        '<p class="meta mt16">E-posta birkaç dakika içinde gelmezse gereksiz (spam) klasörüne de bak.</p>';
+    } else {
+      h += '<h1 class="h32 mt8">Kendini tanıt</h1><p class="dek sm mt8">Yazıların bu adla yayımlanacak.</p>' +
+        '<div class="gap16 mt24"><label class="field"><span>Ad soyad</span><input class="input" id="pname" autocomplete="name" value="' + esc(ME.profile && ME.profile.full_name || '') + '"></label>' +
+        '<label class="field"><span>Bölüm ve sınıf</span><input class="input" id="pclass" placeholder="Yeni Medya ve İletişim, 2. sınıf" value="' + esc(ME.profile && ME.profile.class_info || '') + '"></label></div>' +
+        '<button class="btn primary block mt24" data-act="saveProfile">Kaydet ve devam et</button>';
+    }
+    return h + '</div>';
   }
-  function statusTag(it) {
-    var st = STATUS[it.status] || ['', ''], txt = st[0];
-    if (it.status === 'yayinda') txt += ' · Sayı ' + it.issue;
-    if (it.status === 'onaylandi') txt += ' · Sayı ' + S.desk.nextIssue.no + ' bekliyor';
-    return '<span class="tag ' + st[1] + '">' + esc(txt) + '</span>';
+  function afterLogin() {
+    loadProfile().then(function () {
+      W = {};
+      if (ME.profile && !ME.profile.full_name) { LOGIN.step = 'profil'; replace('/giris'); render(false); }
+      else replace('/yaz');
+    });
   }
 
-  // 12 · Yazar defteri
-  function vWriter() {
-    if (S.role === 'okur') {
-      return topbar('Yaz') + '<div class="screen has-nav pad" style="padding-top:20px"><div class="label">Yazar defteri</div>' +
+  // ================================================================== YAZAR
+  var STATUS = {
+    taslak: ['Taslak', ''], editorde: ['Editöre gönderildi', 'ink'], incelemede: ['Editör inceliyor', 'ink'],
+    duzeltme: ['Düzeltme istendi', 'red'], onaylandi: ['Onaylandı', 'green'], yayinda: ['Yayımlandı', 'green']
+  };
+  function statusTag(it) {
+    var st = STATUS[it.status] || ['', ''], txt = st[0];
+    if (it.status === 'yayinda' && it.issue) txt += ' · Sayı ' + it.issue;
+    return '<span class="tag ' + st[1] + '">' + esc(txt) + '</span>';
+  }
+  function gate(title) {
+    if (!ME.ready) return topbar(title) + '<div class="screen has-nav pad">' + loadingBox() + '</div>' + nav('yaz');
+    if (!ME.user) {
+      return topbar(title) + '<div class="screen has-nav pad" style="padding-top:20px"><div class="label">Yazar defteri</div>' +
         '<h1 class="h32 mt8">Mecmua’ya yaz</h1><p class="dek mt8">Haber, köşe yazısı, röportaj ya da deneme: Yazını hazırla, editöre gönder, bir sonraki sayıda yayımlansın.</p>' +
-        '<img class="wide-img mt24" src="img/typewriter.jpg" alt=""><button class="btn primary block mt24" data-go="/giris">Yazar girişi yap</button></div>' + nav('yaz');
+        '<img class="wide-img mt24" src="img/typewriter.jpg" alt=""><button class="btn primary block mt24" data-act="toLogin">Yazar girişi yap</button></div>' + nav('yaz');
     }
-    var me = author(S.desk.me), items = myItems();
+    if (!ME.profile.full_name) { setTimeout(function () { LOGIN.step = 'profil'; replace('/giris'); }, 0); return null; }
+    if (role() === 'aday' || role() === 'reddedildi') {
+      var rej = role() === 'reddedildi';
+      return topbar(title) + '<div class="screen has-nav pad" style="padding-top:20px"><div class="label">Yazar defteri</div>' +
+        '<h1 class="h32 mt8">' + (rej ? 'Başvurun onaylanmadı' : 'Başvurun editörde') + '</h1>' +
+        '<p class="dek mt8">' + (rej ? 'Şimdilik yazar listesine eklenmedin. Sorun olduğunu düşünüyorsan bölüm editörüyle görüş.' :
+          'Merhaba ' + esc(ME.profile.full_name.split(' ')[0]) + '. Editör başvurunu onayladığında buradan yazı yazıp gönderebileceksin.') + '</p>' +
+        '<div class="card mt24"><div class="meta">Giriş yapılan adres</div><div class="ui14 mt4" style="font-weight:500">' + esc(ME.profile.email) + '</div></div>' +
+        '<button class="btn outline block mt16" data-act="recheck">Durumu yenile</button></div>' + nav('yaz');
+    }
+    return '';
+  }
+
+  function vWriter() {
+    var g = gate('Yaz'); if (g === null) return ''; if (g) return g;
+    var ready = need('mine', loadMyItems);
+    var first = (ME.profile.full_name || '').split(' ')[0];
+    var h = topbar('Yaz') + '<div class="screen has-nav pad" style="padding-top:20px"><div class="label">Yazar defteri</div>' +
+      '<div class="row between mt8"><h1 class="h32">Merhaba, ' + esc(first) + '</h1><button class="btn primary sm" data-act="newDraft">Yeni yazı</button></div>';
+    if (!ready) return h + loadingBox() + '</div>' + nav('yaz');
+    var items = (W.mine ? W.mine.order : []).map(function (id) { return W.mine[id]; });
     var tabs = [['hepsi', 'Tümü'], ['taslak', 'Taslaklar'], ['editorde', 'Editörde'], ['duzeltme', 'Düzeltme istendi'], ['yayinda', 'Yayında']];
-    function inTab(it, t) { return t === 'hepsi' || it.status === t || (t === 'editorde' && (it.status === 'incelemede' || it.status === 'onaylandi')); }
+    function inTab(it, t) { return t === 'hepsi' || it.status === t || (t === 'editorde' && /incelemede|onaylandi/.test(it.status)); }
     var shown = items.filter(function (it) { return inTab(it, S.writerTab); });
     var pub = items.filter(function (it) { return it.status === 'yayinda'; }).length;
     var wait = items.filter(function (it) { return /editorde|incelemede|onaylandi/.test(it.status); }).length;
-    var h = topbar('Yaz') + '<div class="screen has-nav pad" style="padding-top:20px"><div class="label">Yazar defteri</div>' +
-      '<div class="row between mt8"><h1 class="h32">Merhaba, ' + esc(me.name.split(' ')[0]) + '</h1><button class="btn primary sm" data-act="newDraft">Yeni yazı</button></div>' +
-      '<div class="row mt16" style="gap:8px"><div class="stat"><b>' + pub + '</b><span class="meta">Yayımlanan yazı</span></div><div class="stat"><b>' + wait + '</b><span class="meta">Editörde bekleyen</span></div></div>' +
+    h += '<div class="row mt16" style="gap:8px"><div class="stat"><b>' + pub + '</b><span class="meta">Yayımlanan yazı</span></div><div class="stat"><b>' + wait + '</b><span class="meta">Editörde bekleyen</span></div></div>' +
       '<h2 class="h24 mt24">Yazılarım</h2><div class="chips mt12">' + tabs.map(function (t) {
         var n = items.filter(function (it) { return inTab(it, t[0]); }).length;
         return '<button class="chip' + (S.writerTab === t[0] ? ' on' : '') + '" data-act="wtab" data-t="' + t[0] + '">' + t[1] + ' <span class="n">' + n + '</span></button>';
@@ -450,15 +564,17 @@
     h += shown.length ? shown.map(function (it) {
       return '<button class="item" style="width:100%;text-align:left;align-items:center" data-act="openItem" data-id="' + it.id + '"><div class="grow gap4">' +
         '<div class="label">' + esc(sec(it.section).label) + '</div><h3 class="h18">' + esc(it.title || 'Başlıksız yazı') + '</h3>' +
-        '<div class="meta">Son düzenleme: ' + esc(it.edited || '—') + '</div><div class="mt4">' + statusTag(it) + '</div></div>' + I.ileri + '</button>';
+        '<div class="meta">Son düzenleme: ' + esc(fmtDate(it.edited_at)) + '</div><div class="mt4">' + statusTag(it) + '</div></div>' + I.ileri + '</button>';
     }).join('') : emptyBox('Burada yazı yok', 'Yeni bir yazıya başlamak için “Yeni yazı”ya dokun.');
     return h + '</div></div>' + nav('yaz');
   }
 
-  // 13 · Yazı düzenleyici
   function vEditor(id) {
-    var it = S.desk.items[id]; if (!it) return notFound();
-    if (!/taslak|duzeltme/.test(it.status)) { setTimeout(function () { replace('/yaz/onizle/' + id); }, 0); return ''; }
+    var g = gate('Yazı düzenleyici'); if (g === null) return ''; if (g) return g;
+    var it = cachedItem(id);
+    if (it === undefined) return topbar('Yazı düzenleyici', { back: '/yaz', sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!it) return notFound();
+    if (!/taslak|duzeltme/.test(it.status) && !isEditor()) { setTimeout(function () { replace('/yaz/onizle/' + id); }, 0); return ''; }
     var resend = it.status === 'duzeltme';
     var right = '<button class="btn outline sm" data-act="preview" data-id="' + id + '">Önizle</button><button class="btn primary sm" style="margin-left:6px" data-act="submit" data-id="' + id + '">' + (resend ? 'Tekrar gönder' : 'Editöre gönder') + '</button>';
     var h = topbar('Yazı düzenleyici', { back: '/yaz', right: right, sans: true }) + '<div class="screen pad" style="padding-top:20px">' +
@@ -469,45 +585,52 @@
       '<label class="field"><span>Başlık</span><input class="input title-input" data-f="title" value="' + esc(it.title) + '" placeholder="Yazının başlığı"></label>' +
       '<label class="field"><span>Spot</span><textarea class="textarea" rows="3" data-f="dek" placeholder="Başlığın altında görünecek bir iki cümle">' + esc(it.dek) + '</textarea></label>' +
       '<div class="field"><span>Kapak görseli</span><button class="cover-pick" style="width:100%" data-act="pickCover" data-id="' + id + '">' +
-        (it.img ? '<img src="' + it.img + '" alt="">' : '<span class="ph" style="display:flex;align-items:center;justify-content:center;color:var(--muted)">' + I.resim + '</span>') +
+        (it.img ? '<img src="' + esc(it.img) + '" alt="">' : '<span class="ph" style="display:flex;align-items:center;justify-content:center;color:var(--muted)">' + I.resim + '</span>') +
         '<span class="ui14" style="font-weight:500">' + (it.img ? 'Kapak görselini değiştir' : 'Kapak görseli ekle') + '</span></button></div>' +
-      '<label class="field"><span>Görsel alt yazısı</span><input class="input" data-f="imgCap" value="' + esc(it.imgCap) + '" placeholder="Görselin altında görünecek kısa açıklama"></label>' +
+      '<label class="field"><span>Görsel alt yazısı</span><input class="input" data-f="img_cap" value="' + esc(it.img_cap) + '" placeholder="Görselin altında görünecek kısa açıklama"></label>' +
       '<label class="field"><span>Çizim / fotoğraf</span><input class="input" data-f="credit" value="' + esc(it.credit) + '" placeholder="Görseli hazırlayan kişi"></label>' +
-      '<div class="field"><span>Yazı metni</span>' +
-        '<div class="toolbar">' +
-          '<button data-cmd="h3"><b>H</b>Ara başlık</button><button data-cmd="bold"><b>B</b>Kalın</button><button data-cmd="italic"><b><i>i</i></b>İtalik</button>' +
-          '<button data-cmd="quote"><b>“</b>Alıntı</button><button data-cmd="image"><b>▧</b>Görsel</button><button data-cmd="link"><b>↗</b>Bağlantı</button></div>' +
+      '<div class="field"><span>Yazı metni</span><div class="toolbar">' +
+        '<button data-cmd="h3"><b>H</b>Ara başlık</button><button data-cmd="bold"><b>B</b>Kalın</button><button data-cmd="italic"><b><i>i</i></b>İtalik</button>' +
+        '<button data-cmd="quote"><b>“</b>Alıntı</button><button data-cmd="image"><b>▧</b>Görsel</button><button data-cmd="link"><b>↗</b>Bağlantı</button></div>' +
         '<div class="editor prose" id="ed" contenteditable="true" data-ph="Yazmaya buradan başla…">' + sanitize(it.html) + '</div></div>' +
-      '<div class="row between"><span class="meta" id="wc"></span><button class="link" data-act="guide">Yazım kılavuzu</button></div>' +
+      '<div class="row between"><span class="meta" id="wc"></span><span class="meta" id="savestate"></span></div>' +
+      '<div class="row between"><button class="link" data-act="guide">Yazım kılavuzu</button>' + (it.status === 'taslak' ? '<button class="link" style="color:var(--muted)" data-act="deleteDraft" data-id="' + id + '">Taslağı sil</button>' : '') + '</div>' +
       '</div></div>';
     return h;
   }
+  var saveTimer, dirty = {};
+  function scheduleSave(id) {
+    var st = $('#savestate'); if (st) st.textContent = 'Kaydediliyor…';
+    clearTimeout(saveTimer); saveTimer = setTimeout(function () { flushSave(id); }, 900);
+  }
+  function flushSave(id) {
+    clearTimeout(saveTimer);
+    var it = W['item:' + id]; if (!it || !dirty[id]) return Promise.resolve();
+    var patch = { section: it.section, title: it.title, dek: it.dek, img: it.img, img_cap: it.img_cap, credit: it.credit, html: it.html };
+    dirty[id] = false;
+    return sb.from('items').update(patch).eq('id', id).select(ITEM_COLS).maybeSingle().then(function (r) {
+      if (r.error) throw r.error;
+      if (r.data) { var keepHtml = it.html; setItem(r.data); r.data.html = keepHtml; }
+      var st = $('#savestate'); if (st) st.textContent = 'Kaydedildi';
+    }).catch(function (e) { dirty[id] = true; var st = $('#savestate'); if (st) st.textContent = 'Kaydedilemedi'; toast(errText(e)); });
+  }
   function updateWordCount(id) {
-    var it = S.desk.items[id], el = $('#wc'); if (!it || !el) return;
+    var it = W['item:' + id], el = $('#wc'); if (!it || !el) return;
     var n = words(it.html); el.textContent = fmtInt(n) + ' kelime · ' + minutes(n) + ' dk';
   }
-  var saveTimer;
   function bindEditor(id) {
-    var it = S.desk.items[id], ed = $('#ed'); if (!it || !ed) return;
+    var it = W['item:' + id], ed = $('#ed'); if (!it || !ed) return;
     try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* eski tarayıcı */ }
-    function persist() {
-      it.edited = today(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 400);
-    }
-    $all('[data-f]').forEach(function (el) {
-      el.addEventListener('input', function () { it[el.getAttribute('data-f')] = el.value; persist(); });
-    });
+    function touched() { dirty[id] = true; scheduleSave(id); }
+    $all('[data-f]').forEach(function (el) { el.addEventListener('input', function () { it[el.getAttribute('data-f')] = el.value; touched(); }); });
     ed.addEventListener('input', function () {
-      if (ed.innerHTML && !ed.firstElementChild && ed.textContent.trim()) {
-        // ilk yazılan metni paragrafa al
-        document.execCommand('formatBlock', false, 'p');
-      }
-      it.html = sanitize(ed.innerHTML); persist(); updateWordCount(id);
+      if (ed.innerHTML && !ed.firstElementChild && ed.textContent.trim()) document.execCommand('formatBlock', false, 'p');
+      it.html = sanitize(ed.innerHTML); touched(); updateWordCount(id);
     });
     ed.addEventListener('paste', function (e) {
       e.preventDefault();
       var text = (e.clipboardData || window.clipboardData).getData('text/plain');
-      var html = text.split(/\n{2,}/).map(function (p) { return '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>'; }).join('');
-      document.execCommand('insertHTML', false, html);
+      document.execCommand('insertHTML', false, text.split(/\n{2,}/).map(function (p) { return '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>'; }).join(''));
     });
     $all('.toolbar button').forEach(function (b) {
       b.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -530,13 +653,8 @@
     updateWordCount(id);
   }
   var savedRange = null;
-  function rememberRange() {
-    var sel = window.getSelection(), ed = $('#ed');
-    if (ed && sel.rangeCount && ed.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange();
-  }
-  function restoreRange() {
-    if (!savedRange) return; var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(savedRange);
-  }
+  function rememberRange() { var sel = window.getSelection(), ed = $('#ed'); if (ed && sel.rangeCount && ed.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange(); }
+  function restoreRange() { if (!savedRange) return; var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(savedRange); }
   function toggleBlock(tag) {
     var sel = window.getSelection(); if (!sel.rangeCount) return;
     var n = sel.anchorNode; while (n && n.nodeType !== 1) n = n.parentNode;
@@ -551,6 +669,7 @@
     var inp = $('#linkurl'); if (inp && hadSel) setTimeout(function () { inp.focus(); }, 50);
   }
 
+  // görsel seçme ve sunucuya yükleme
   var pickCb = null, pickSmall = false;
   function pickImage(cb, small) { pickCb = cb; pickSmall = !!small; var f = $('#filepick'); f.value = ''; f.click(); }
   $('#filepick').addEventListener('change', function () {
@@ -560,10 +679,18 @@
     reader.onload = function () {
       var img = new Image();
       img.onload = function () {
-        var max = pickSmall ? 900 : 1100, w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
+        var max = pickSmall ? 1000 : 1400, w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
         var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        cb(c.toDataURL('image/jpeg', 0.78));
+        toast('Görsel yükleniyor…');
+        c.toBlob(function (blob) {
+          var path = ME.user.id + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.jpg';
+          sb.storage.from('gorseller').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }).then(function (r) {
+            if (r.error) throw r.error;
+            cb(sb.storage.from('gorseller').getPublicUrl(path).data.publicUrl);
+            toast('Görsel eklendi.');
+          }).catch(function (e) { toast(errText(e)); });
+        }, 'image/jpeg', 0.82);
       };
       img.onerror = function () { toast('Bu görsel açılamadı.'); };
       img.src = reader.result;
@@ -571,44 +698,41 @@
     reader.readAsDataURL(file);
   });
 
-  function draftAsArticle(it, id) {
+  function draftAsArticle(it) {
     var n = words(it.html);
-    return { id: id, section: it.section, title: it.title || 'Başlıksız yazı', dek: it.dek, author: it.author, mins: minutes(n), date: it.edited || today(),
-      img: it.img, imgCap: it.imgCap, credit: it.credit ? (it.section === 'foto' ? 'Fotoğraf: ' : 'Çizim: ') + it.credit : '', html: it.html, cartoon: it.cartoon };
+    return { id: it.id, section: it.section, title: it.title || 'Başlıksız yazı', dek: it.dek, author: it.author_id, authorName: itemName(it), mins: minutes(n),
+      date: fmtDate(it.edited_at), img: it.img, imgCap: it.img_cap,
+      credit: it.credit ? (it.section === 'foto' ? 'Fotoğraf: ' : 'Çizim: ') + it.credit : '', html: it.html, cartoon: it.cartoon || it.section === 'karikatur' };
   }
 
-  // 14 · Önizleme
   function vPreview(id) {
-    var it = S.desk.items[id]; if (!it) return notFound();
-    if (it.status === 'yayinda' && it.articleId) { setTimeout(function () { replace('/yazi/' + it.articleId); }, 0); return ''; }
-    var editable = /taslak|duzeltme/.test(it.status);
-    var a = draftAsArticle(it, id);
-    var banner = editable ? 'Önizleme · Henüz yayımlanmadı' : (STATUS[it.status][0] + (it.status === 'onaylandi' ? ' · Sayı ' + S.desk.nextIssue.no + ' için bekliyor' : ''));
-    var right = editable ? '<button class="btn primary sm" data-act="submit" data-id="' + id + '">' + (it.status === 'duzeltme' ? 'Tekrar gönder' : 'Editöre gönder') + '</button>' : '';
-    var h = '<div class="banner">' + esc(banner) + '</div>' + topbar('Yazı önizlemesi', { back: '/yaz', right: right, sans: true });
-    h += articleBody(a, { bylineExtra: (editable ? 'Taslak' : 'Gönderim: ' + (it.sent || '—')) + ' · ' + a.mins + ' dk okuma', noAuthorBox: false });
-    if (editable) h += '<div class="actionbar mt24"><button class="btn outline" data-go="/yaz/duzenle/' + id + '">Düzenlemeye dön</button><button class="btn primary" data-act="submit" data-id="' + id + '">' + (it.status === 'duzeltme' ? 'Tekrar gönder' : 'Editöre gönder') + '</button></div>';
+    var g = gate('Yazı önizlemesi'); if (g === null) return ''; if (g) return g;
+    var it = cachedItem(id);
+    if (it === undefined) return topbar('Yazı önizlemesi', { back: '/yaz', sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!it) return notFound();
+    if (it.status === 'yayinda' && it.article_id && art(it.article_id)) { setTimeout(function () { replace('/yazi/' + it.article_id); }, 0); return ''; }
+    var mine = ME.user && it.author_id === ME.user.id;
+    var editable = mine && /taslak|duzeltme/.test(it.status);
+    var a = draftAsArticle(it);
+    var label = editable ? 'Önizleme · Henüz yayımlanmadı' : STATUS[it.status][0];
+    var btn = editable ? (it.status === 'duzeltme' ? 'Tekrar gönder' : 'Editöre gönder') : '';
+    var h = '<div class="banner">' + esc(label) + '</div>' + topbar('Yazı önizlemesi', { back: '/yaz', right: editable ? '<button class="btn primary sm" data-act="submit" data-id="' + id + '">' + btn + '</button>' : '', sans: true });
+    h += articleBody(a, { bylineExtra: (editable ? 'Taslak' : 'Gönderim: ' + fmtStamp(it.sent_at)) + ' · ' + a.mins + ' dk okuma', noAuthorBox: true });
+    if (editable) h += '<div class="actionbar mt24"><button class="btn outline" data-go="/yaz/duzenle/' + id + '">Düzenlemeye dön</button><button class="btn primary" data-act="submit" data-id="' + id + '">' + btn + '</button></div>';
     return '<div class="screen">' + h + '</div>';
   }
 
-  // 15 · Editör geri bildirimi
-  function markedBody(it, numbered) {
-    var html = sanitize(it.html), dekHtml = esc(it.dek), cards = [];
-    var tpl = document.createElement('div'); tpl.innerHTML = html;
+  function markedBody(it) {
+    var dekHtml = esc(it.dek), cards = [];
+    var tpl = document.createElement('div'); tpl.innerHTML = sanitize(it.html);
     (it.comments || []).forEach(function (c, i) {
       var n = ('0' + (i + 1)).slice(-2);
-      var card = '<div class="ccard"><div class="who">' + n + ' · ' + esc(author('derya').name) + ', editör</div>' + esc(c.note) + '</div>';
-      if (c.target === 'dek') {
-        dekHtml = '<mark class="c">' + dekHtml + '</mark><span class="cnum">' + n + '</span>';
-        cards.push({ dek: true, html: card });
-        return;
-      }
+      var card = '<div class="ccard"><div class="who">' + n + ' · ' + esc(c.by || 'Editör') + '</div>' + esc(c.note) + '</div>';
+      if (c.target === 'dek') { dekHtml = '<mark class="c">' + dekHtml + '</mark><span class="cnum">' + n + '</span>'; cards.push({ dek: true, html: card }); return; }
       var placed = false;
       if (c.quote) {
         $all('p, blockquote, h3, figcaption', tpl).some(function (el) {
-          var idx = el.textContent.indexOf(c.quote);
-          if (idx < 0) return false;
-          // metin düğümleri içinde alıntıyı bul ve işaretle
+          if (el.textContent.indexOf(c.quote) < 0) return false;
           var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), node;
           while ((node = walker.nextNode())) {
             var j = node.nodeValue.indexOf(c.quote);
@@ -619,82 +743,87 @@
               break;
             }
           }
-          var block = el.closest('figure') || el;
-          block.insertAdjacentHTML('afterend', card);
+          (el.closest('figure') || el).insertAdjacentHTML('afterend', card);
           placed = true; return true;
         });
       }
       if (!placed) cards.push({ html: card });
     });
-    var loose = cards.filter(function (c) { return !c.dek; }).map(function (c) { return c.html; }).join('');
-    var dekCard = cards.filter(function (c) { return c.dek; }).map(function (c) { return c.html; }).join('');
-    return { body: tpl.innerHTML + loose, dek: dekHtml, dekCard: dekCard };
+    return {
+      body: tpl.innerHTML + cards.filter(function (c) { return !c.dek; }).map(function (c) { return c.html; }).join(''),
+      dek: dekHtml, dekCard: cards.filter(function (c) { return c.dek; }).map(function (c) { return c.html; }).join('')
+    };
   }
   function vFeedback(id) {
-    var it = S.desk.items[id]; if (!it) return notFound();
-    var mb = markedBody(it), a = draftAsArticle(it, id);
-    var h = topbar('Editör geri bildirimi', { back: '/yaz', sans: true }) + '<div class="screen">' +
-      '<div class="pad" style="padding-top:16px"><div class="tag red">Düzeltme istendi · ' + (it.comments || []).length + ' yorum</div></div>';
-    h += articleBody(a, { dekHtml: mb.dek, afterDek: mb.dekCard ? '<div class="mt12">' + mb.dekCard + '</div>' : '', bodyHtml: mb.body, noAuthorBox: true, bylineExtra: 'Gönderim: ' + (it.sent || '—') });
-    if (it.editorNote) h += '<div class="pad"><div class="card mt8"><div class="label">Editörün notu</div><p class="dek sm mt8" style="color:var(--ink)">' + esc(it.editorNote) + '</p><div class="meta mt8">' + esc(author('derya').name) + ', editör</div></div></div>';
-    h += '<div class="actionbar mt24"><button class="btn outline" data-go="/yaz/duzenle/' + id + '">Düzenlemeye dön</button><button class="btn primary" data-act="submit" data-id="' + id + '">Tekrar gönder</button></div></div>';
-    return h;
+    var g = gate('Editör geri bildirimi'); if (g === null) return ''; if (g) return g;
+    var it = cachedItem(id);
+    if (it === undefined) return topbar('Editör geri bildirimi', { back: '/yaz', sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!it) return notFound();
+    var mb = markedBody(it), a = draftAsArticle(it);
+    var h = topbar('Editör geri bildirimi', { back: '/yaz', sans: true }) + '<div class="screen"><div class="pad" style="padding-top:16px"><div class="tag red">Düzeltme istendi · ' + (it.comments || []).length + ' yorum</div></div>';
+    h += articleBody(a, { dekHtml: mb.dek, afterDek: mb.dekCard ? '<div class="mt12">' + mb.dekCard + '</div>' : '', bodyHtml: mb.body, noAuthorBox: true, bylineExtra: 'Gönderim: ' + fmtStamp(it.sent_at) });
+    if (it.editor_note) h += '<div class="pad"><div class="card mt8"><div class="label">Editörün notu</div><p class="dek sm mt8" style="color:var(--ink)">' + esc(it.editor_note) + '</p></div></div>';
+    if (it.status === 'duzeltme') h += '<div class="actionbar mt24"><button class="btn outline" data-go="/yaz/duzenle/' + id + '">Düzenlemeye dön</button><button class="btn primary" data-act="submit" data-id="' + id + '">Tekrar gönder</button></div>';
+    return h + '</div>';
   }
 
-  // ------------------------------------------------------------------ EDİTÖR
-  function deskItems() {
-    return Object.keys(S.desk.items).map(function (k) { var it = S.desk.items[k]; it.id = k; return it; })
-      .filter(function (it) { return /editorde|incelemede|onaylandi|duzeltme/.test(it.status); }).reverse();
+  // ================================================================== EDİTÖR
+  function editorGate(title, back) {
+    if (!ME.ready) return topbar(title, { back: back, sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!isEditor()) return topbar(title, { back: back || '/profil', sans: true }) + '<div class="screen pad" style="padding-top:24px">' + emptyBox('Bu sayfa editörler için', 'Editör hesabıyla giriş yaptığında burada gelen yazıları görebilirsin.') + '</div>';
+    return '';
   }
-  // 16 · Editör masası
   function vDesk() {
-    var all = deskItems(), f = S.deskFilter;
+    var g = editorGate('Editör masası', '/profil'); if (g) return g;
+    var r1 = need('desk', loadDeskItems), r2 = need('deskRow', loadDesk), r3 = need('people', loadPeople);
+    var h = topbar('Editör masası', { back: '/profil', sans: true }) + '<div class="screen pad" style="padding-top:20px"><div class="label">Editör hesabı</div><h1 class="h32 mt8">Gelen yazılar</h1>';
+    if (!(r1 && r2 && r3)) return h + loadingBox() + '</div>';
+    var all = W.desk.order.map(function (id) { return W.desk[id]; }), f = S.deskFilter;
     var filters = [['hepsi', 'Tümü'], ['editorde', 'Yeni'], ['incelemede', 'İncelemede'], ['onaylandi', 'Onaylandı'], ['duzeltme', 'Yazarda']];
-    var shown = all.filter(function (it) { return f === 'hepsi' || it.status === f; });
     var lbl = { editorde: ['Yeni', 'red'], incelemede: ['İncelemede', 'ink'], onaylandi: ['Onaylandı', 'green'], duzeltme: ['Düzeltme istendi', ''] };
-    var nx = S.desk.nextIssue, filled = S.desk.slots.filter(function (s) { return s.item; }).length;
-    var h = topbar('Editör masası', { back: '/profil', sans: true }) + '<div class="screen pad" style="padding-top:20px">' +
-      '<div class="label">Editör hesabı</div><h1 class="h32 mt8">Gelen yazılar</h1>' +
-      '<div class="chips mt16">' + filters.map(function (x) {
-        var n = all.filter(function (it) { return x[0] === 'hepsi' || it.status === x[0]; }).length;
-        return '<button class="chip' + (f === x[0] ? ' on' : '') + '" data-act="dfilter" data-t="' + x[0] + '">' + x[1] + ' <span class="n">' + n + '</span></button>';
-      }).join('') + '</div><div class="list mt8">' +
+    var shown = all.filter(function (it) { return f === 'hepsi' || it.status === f; });
+    h += '<div class="chips mt16">' + filters.map(function (x) {
+      var n = all.filter(function (it) { return x[0] === 'hepsi' || it.status === x[0]; }).length;
+      return '<button class="chip' + (f === x[0] ? ' on' : '') + '" data-act="dfilter" data-t="' + x[0] + '">' + x[1] + ' <span class="n">' + n + '</span></button>';
+    }).join('') + '</div><div class="list mt8">' +
       (shown.length ? shown.map(function (it) {
         var n = words(it.html), l = lbl[it.status];
         return '<button class="item" style="width:100%;text-align:left;align-items:center" data-act="review" data-id="' + it.id + '"><div class="grow gap4">' +
-          '<div class="row between"><span class="tag ' + l[1] + '">' + l[0] + '</span><span class="meta">' + esc(it.sent || '') + '</span></div>' +
-          '<div class="label mt8">' + esc(sec(it.section).label) + '</div><h3 class="h18">' + esc(it.title) + '</h3>' +
-          '<div class="meta">' + esc(author(it.author).name) + (it.cartoon ? ' · Karikatür' : ' · ' + fmtInt(n) + ' kelime') + '</div></div>' + I.ileri + '</button>';
+          '<div class="row between"><span class="tag ' + l[1] + '">' + l[0] + '</span><span class="meta">' + esc(fmtStamp(it.sent_at)) + '</span></div>' +
+          '<div class="label mt8">' + esc(sec(it.section).label) + '</div><h3 class="h18">' + esc(it.title || 'Başlıksız yazı') + '</h3>' +
+          '<div class="meta">' + esc(itemName(it)) + (it.section === 'karikatur' ? ' · Karikatür' : ' · ' + fmtInt(n) + ' kelime') + '</div></div>' + I.ileri + '</button>';
       }).join('') : emptyBox('Bu listede yazı yok', 'Yazarlar yazı gönderdiğinde burada görünür.')) + '</div>';
-    h += '<div class="card mt24"><div class="label">Yaklaşan sayı</div><h2 class="h24 mt8">Sayı ' + nx.no + ' · ' + esc(nx.date) + '</h2><div class="mt8">' +
-      S.desk.slots.map(function (s, i) {
-        var it = s.item && S.desk.items[s.item];
-        return '<div class="slot"><span class="ui14" style="width:96px;flex:none;font-weight:500">' + esc(s.name) + '</span>' +
-          '<span class="grow">' + (it ? '<span style="font-family:var(--serif);font-weight:600">' + esc(it.title) + '</span>' : '<span class="empty-slot">Yer ayrılmadı</span>') + '</span>' +
-          (it ? '<button class="link" style="font-size:12px" data-act="unslot" data-i="' + i + '">Çıkar</button>' : '') + '</div>';
-      }).join('') + '</div>' +
-      '<button class="btn primary block mt16" data-act="publishIssue" ' + (filled ? '' : 'disabled') + '>Sayı ' + nx.no + '’ü yayımla</button>' +
-      '<p class="meta mt8">Yayımlayınca sayı kapağa çıkar, önceki sayı arşive geçer.</p></div></div>';
-    return h;
+
+    var d = W.deskRow;
+    if (d) {
+      var filled = d.slots.filter(function (s) { return s.item; }).length;
+      h += '<div class="card mt24"><div class="label">Yaklaşan sayı</div><h2 class="h24 mt8">Sayı ' + d.next_no + ' · ' + esc(fmtDay(d.next_date)) + '</h2><div class="mt8">' +
+        d.slots.map(function (s, i) {
+          var it = s.item && W.desk[s.item];
+          return '<div class="slot"><span class="ui14" style="width:96px;flex:none;font-weight:500">' + esc(s.name) + '</span>' +
+            '<span class="grow">' + (s.item ? '<span style="font-family:var(--serif);font-weight:600">' + esc(it ? it.title : 'Yerleştirilmiş yazı') + '</span>' : '<span class="empty-slot">Yer ayrılmadı</span>') + '</span>' +
+            (s.item ? '<button class="link" style="font-size:12px" data-act="unslot" data-i="' + i + '">Çıkar</button>' : '') + '</div>';
+        }).join('') + '</div>' +
+        '<button class="btn primary block mt16" data-act="publishIssue" ' + (filled ? '' : 'disabled') + '>Sayı ' + d.next_no + '’ü yayımla</button>' +
+        '<p class="meta mt8">Yayımlayınca sayı bütün okurların kapağına çıkar, önceki sayı arşive geçer.</p></div>';
+    }
+
+    var cands = W.people.filter(function (p) { return p.role === 'aday' && p.full_name; });
+    var writers = W.people.filter(function (p) { return p.role === 'yazar'; });
+    h += '<h2 class="h24 mt32">Yazar başvuruları</h2><div class="list mt8">' +
+      (cands.length ? cands.map(function (p) {
+        return '<div class="item" style="align-items:flex-start"><span class="avatar">' + esc(initials(p.full_name)) + '</span><div class="grow"><div class="h18">' + esc(p.full_name) + '</div>' +
+          '<div class="meta" style="word-break:break-all">' + esc(p.email || '') + '</div>' + (p.class_info ? '<div class="meta">' + esc(p.class_info) + '</div>' : '') +
+          '<div class="row mt8" style="gap:8px"><button class="btn outline sm" data-act="rejectWriter" data-id="' + p.id + '">Reddet</button><button class="btn primary sm" data-act="approveWriter" data-id="' + p.id + '">Yazar olarak onayla</button></div></div></div>';
+      }).join('') : emptyBox('Bekleyen başvuru yok', 'Öğrenciler giriş yapıp adını yazınca başvurusu burada görünür.')) + '</div>';
+    h += '<h2 class="h24 mt24">Yazarlar</h2><div class="list mt8">' +
+      (writers.length ? writers.map(function (p) {
+        return '<div class="item" style="align-items:center"><span class="avatar">' + esc(initials(p.full_name)) + '</span><div class="grow"><div class="h18">' + esc(p.full_name || p.email) + '</div>' +
+          '<div class="meta">' + esc(p.email || '') + '</div></div><button class="link" style="color:var(--muted)" data-act="revokeWriter" data-id="' + p.id + '">Yetkiyi kaldır</button></div>';
+      }).join('') : emptyBox('Henüz yazar yok', 'Onayladığın öğrenciler burada listelenir.')) + '</div>';
+    return h + '</div>';
   }
 
-  // 17 · Yazı inceleme
-  function vReview(id) {
-    var it = S.desk.items[id]; if (!it) return notFound();
-    if (it.status === 'editorde') { it.status = 'incelemede'; save(); }
-    var mb = markedBody(it), a = draftAsArticle(it, id), n = words(it.html);
-    var h = topbar('Yazı inceleme', { back: '/editor', sans: true }) + '<div class="screen">' +
-      '<div class="pad" style="padding-top:16px"><div class="label">Editör masası · İnceleme</div><div class="meta mt4">' + esc(author(it.author).name) + (it.cartoon ? ' · Karikatür' : ' · ' + fmtInt(n) + ' kelime') + '</div></div>';
-    h += articleBody(a, { dekHtml: mb.dek, afterDek: mb.dekCard ? '<div class="mt12">' + mb.dekCard + '</div>' : '', bodyHtml: mb.body, noAuthorBox: true, bylineExtra: 'Gönderim: ' + (it.sent || '—') + ' · ' + a.mins + ' dk okuma' });
-    if (!it.cartoon) h += '<div class="pad"><button class="btn outline block mt8" data-act="addComment" data-id="' + id + '">+ Kenar yorumu ekle</button>' +
-      '<p class="meta mt8">Yorum eklemek istediğin cümleyi basılı tutarak seç, sonra bu düğmeye dokun.</p></div>';
-    h += '<div class="pad mt24"><label class="field"><span>Yazara not</span><textarea class="textarea plain" id="enote" rows="3" placeholder="Yazara genel bir not bırak">' + esc(it.editorNote || '') + '</textarea></label></div>';
-    var placed = S.desk.slots.filter(function (s) { return s.item === id; })[0];
-    h += '<div class="actionbar mt24" style="padding-left:16px;padding-right:16px"><button class="btn outline" data-act="requestFix" data-id="' + id + '">Düzeltme iste</button>' +
-      (it.status === 'onaylandi' ? '' : '<button class="btn dark" data-act="approve" data-id="' + id + '">Onayla</button>') +
-      '<button class="btn primary" data-act="toIssue" data-id="' + id + '">' + (placed ? 'Yeri değiştir' : 'Sayıya ekle') + '</button></div></div>';
-    return h;
-  }
   var lastSel = { text: '', where: '' };
   document.addEventListener('selectionchange', function () {
     var sel = window.getSelection(); if (!sel.rangeCount) return;
@@ -705,43 +834,44 @@
     else if (n.closest('#dek')) lastSel = { text: t, where: 'dek' };
   });
 
-  // 18 · Yayın onayı
-  function vConfirm(id) {
-    var it = S.desk.items[id]; if (!it) return notFound();
-    var slot = S.desk.slots.filter(function (s) { return s.item === id; })[0];
-    var nx = S.desk.nextIssue, a = draftAsArticle(it, id);
-    return topbar('Sayı planı', { back: '/editor', sans: true }) + '<div class="screen pad" style="padding-top:28px">' +
-      '<div class="check-circle">' + I.tik + '</div><div class="label mt24">Sayı ' + nx.no + ' · ' + esc(trUpper(nx.date)) + '</div>' +
-      '<h1 class="h24 mt8">Yazı Sayı ' + nx.no + '’e eklendi</h1>' +
-      '<p class="dek sm mt8">Yazı, ' + esc(slot ? trLower(slot.name) : 'sayı') + ' olarak sayı planına yerleştirildi.</p>' +
-      '<div class="label muted mt32">Kapaktaki görünüm</div><div class="card mt8">' +
-      (a.img ? '<img class="wide-img" src="' + a.img + '" alt="" style="margin-bottom:12px">' : '') +
-      '<div class="label">' + esc(sec(a.section).label) + '</div><h2 class="h24 mt8">' + esc(a.title) + '</h2>' + (a.cartoon ? '' : '<p class="dek sm mt8">' + esc(a.dek) + '</p>') +
-      '<div class="meta mt12" style="color:var(--ink)">Yazan: ' + esc(author(a.author).name) + '</div><div class="meta">' + a.mins + ' dk okuma</div></div>' +
-      '<button class="btn primary block mt24" data-act="toDesk">Editör masasına dön</button></div>';
+  function vReview(id) {
+    var g = editorGate('Yazı inceleme', '/editor'); if (g) return g;
+    var it = cachedItem(id);
+    if (it === undefined) return topbar('Yazı inceleme', { back: '/editor', sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!it) return notFound();
+    if (it.status === 'editorde') {
+      it.status = 'incelemede';
+      sb.from('items').update({ status: 'incelemede' }).eq('id', id).then(function () { if (W.desk && W.desk[id]) W.desk[id].status = 'incelemede'; });
+    }
+    var mb = markedBody(it), a = draftAsArticle(it), n = words(it.html);
+    var h = topbar('Yazı inceleme', { back: '/editor', sans: true }) + '<div class="screen"><div class="pad" style="padding-top:16px"><div class="label">Editör masası · İnceleme</div>' +
+      '<div class="meta mt4">' + esc(itemName(it)) + (a.cartoon ? ' · Karikatür' : ' · ' + fmtInt(n) + ' kelime') + '</div></div>';
+    h += articleBody(a, { dekHtml: mb.dek, afterDek: mb.dekCard ? '<div class="mt12">' + mb.dekCard + '</div>' : '', bodyHtml: mb.body, noAuthorBox: true, bylineExtra: 'Gönderim: ' + fmtStamp(it.sent_at) + ' · ' + a.mins + ' dk okuma' });
+    if (!a.cartoon) h += '<div class="pad"><button class="btn outline block mt8" data-act="addComment" data-id="' + id + '">+ Kenar yorumu ekle</button>' +
+      '<p class="meta mt8">Yorum eklemek istediğin cümleyi basılı tutarak seç, sonra bu düğmeye dokun.</p></div>';
+    h += '<div class="pad mt24"><label class="field"><span>Yazara not</span><textarea class="textarea plain" id="enote" rows="3" placeholder="Yazara genel bir not bırak">' + esc(it.editor_note || '') + '</textarea></label></div>';
+    var placed = W.deskRow && W.deskRow.slots.filter(function (s) { return s.item === id; })[0];
+    h += '<div class="actionbar mt24" style="padding-left:16px;padding-right:16px"><button class="btn outline" data-act="requestFix" data-id="' + id + '">Düzeltme iste</button>' +
+      (it.status === 'onaylandi' ? '' : '<button class="btn dark" data-act="approve" data-id="' + id + '">Onayla</button>') +
+      '<button class="btn primary" data-act="toIssue" data-id="' + id + '">' + (placed ? 'Yeri değiştir' : 'Sayıya ekle') + '</button></div></div>';
+    return h;
   }
 
-  function publishIssue() {
-    var nx = S.desk.nextIssue, slots = S.desk.slots.filter(function (s) { return s.item && S.desk.items[s.item]; });
-    if (!slots.length) return;
-    var ids = [], lead = null, cartoon = null, page = 4;
-    var contents = [];
-    slots.forEach(function (s) {
-      var it = S.desk.items[s.item], aid = 'u' + (S.seq++);
-      var a = draftAsArticle(it, aid); a.issue = nx.no; a.date = nx.date; delete a.id;
-      S.extraArticles[aid] = a;
-      it.status = 'yayinda'; it.issue = nx.no; it.articleId = aid;
-      if (s.key === 'kapak' && !lead) lead = aid;
-      else if (it.cartoon || s.key === 'karikatur') cartoon = aid;
-      else ids.push(aid);
-      contents.push([('0' + page).slice(-2), aid]); page += it.cartoon ? 2 : 6;
-    });
-    if (!lead) lead = ids.shift() || cartoon;
-    var leadA = S.extraArticles[lead];
-    S.extraIssues.unshift({ no: nx.no, date: nx.date, title: leadA.title, cover: leadA.img || 'img/cover.jpg', lead: lead, items: ids, cartoon: cartoon, contents: contents });
-    S.desk.nextIssue = { no: nx.no + 1, date: addDays(nx.date, 7) };
-    S.desk.slots.forEach(function (s) { s.item = null; });
-    save();
+  function vConfirm(id) {
+    var g = editorGate('Sayı planı', '/editor'); if (g) return g;
+    var it = cachedItem(id), ready = need('deskRow', loadDesk);
+    if (it === undefined || !ready) return topbar('Sayı planı', { back: '/editor', sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!it) return notFound();
+    var d = W.deskRow, slot = d.slots.filter(function (s) { return s.item === id; })[0], a = draftAsArticle(it);
+    return topbar('Sayı planı', { back: '/editor', sans: true }) + '<div class="screen pad" style="padding-top:28px">' +
+      '<div class="check-circle">' + I.tik + '</div><div class="label mt24">Sayı ' + d.next_no + ' · ' + esc(trUpper(fmtDay(d.next_date))) + '</div>' +
+      '<h1 class="h24 mt8">Yazı Sayı ' + d.next_no + '’e eklendi</h1>' +
+      '<p class="dek sm mt8">Yazı, ' + esc(slot ? trLower(slot.name) : 'sayı') + ' olarak sayı planına yerleştirildi.</p>' +
+      '<div class="label muted mt32">Kapaktaki görünüm</div><div class="card mt8">' +
+      (a.img ? '<img class="wide-img" src="' + esc(a.img) + '" alt="" style="margin-bottom:12px">' : '') +
+      '<div class="label">' + esc(sec(a.section).label) + '</div><h2 class="h24 mt8">' + esc(a.title) + '</h2>' + (a.cartoon ? '' : '<p class="dek sm mt8">' + esc(a.dek) + '</p>') +
+      '<div class="meta mt12" style="color:var(--ink)">Yazan: ' + esc(a.authorName) + '</div><div class="meta">' + a.mins + ' dk okuma</div></div>' +
+      '<button class="btn primary block mt24" data-act="toDesk">Editör masasına dön</button></div>';
   }
 
   function notFound() {
@@ -757,23 +887,25 @@
     document.body.appendChild(bg);
   }
   function closeSheet() { var s = $('#sheet'); if (s) s.remove(); }
+  function confirmSheet(title, text, okLabel, act, id) {
+    sheet('<div class="h20">' + esc(title) + '</div><p class="ui14 muted" style="margin:6px 0 16px">' + esc(text) + '</p>' +
+      '<div class="row"><button class="btn outline grow" data-act="closeSheet">Vazgeç</button><button class="btn primary grow" data-act="' + act + '" data-id="' + esc(id || '') + '">' + esc(okLabel) + '</button></div>');
+  }
 
   // ------------------------------------------------------------------ çizim
-  var started = false;
+  var started = false, lastRoute = '';
   function render(fromNav) {
-    closeSheet();
-    var r = route(), h = '', after = null, prevHash = lastHash;
-    lastHash = location.hash;
+    var r = route(), p = r[0] || '';
+    // düzenleyiciden çıkarken bekleyen kaydı gönder
+    if (lastRoute.indexOf('yaz/duzenle/') === 0 && location.hash.indexOf('#/yaz/duzenle/') !== 0) flushSave(lastRoute.split('/')[2]);
+    lastRoute = r.join('/');
     if (!started) {
       started = true;
-      if (!r.length) {
-        app.innerHTML = vSplash();
-        setTimeout(function () { replace(S.onboarded ? '/' : '/hosgeldin'); }, 1200);
-        return;
-      }
+      if (!r.length) { app.innerHTML = vSplash(); setTimeout(function () { replace(S.onboarded ? '/' : '/hosgeldin'); }, 1100); return; }
     }
-    var p = r[0] || '';
-    if (p === '' ) h = vCover();
+    closeSheet();
+    var h = '', after = null;
+    if (p === '') h = vCover();
     else if (p === 'hosgeldin') h = vWelcome();
     else if (p === 'giris') h = vLogin();
     else if (p === 'yazi') { h = vArticle(r[1]); after = bindProgress; }
@@ -786,54 +918,112 @@
     else if (p === 'profil') h = vProfile();
     else if (p === 'yaz' && !r[1]) h = vWriter();
     else if (p === 'yaz' && r[1] === 'duzenle') { h = vEditor(r[2]); after = function () { bindEditor(r[2]); }; }
-    else if (p === 'yaz' && r[1] === 'onizle') { h = vPreview(r[2]); after = function () { $all('#prose').forEach(addEndmark); }; }
+    else if (p === 'yaz' && r[1] === 'onizle') h = vPreview(r[2]);
     else if (p === 'yaz' && r[1] === 'geri-bildirim') h = vFeedback(r[2]);
     else if (p === 'editor' && !r[1]) h = vDesk();
     else if (p === 'editor' && r[1] === 'incele') h = vReview(r[2]);
     else if (p === 'editor' && r[1] === 'onay') h = vConfirm(r[2]);
     else h = notFound();
     if (!h) return;
+    // düzenleyici açıkken arka planda yeniden çizme (yazılanı kaybetmemek için)
+    if (!fromNav && p === 'yaz' && r[1] === 'duzenle' && $('#ed') && $('#ed').getAttribute('data-for') === r[2]) return;
+    var y = fromNav ? 0 : (scrollMemo[location.hash] || window.scrollY);
     app.innerHTML = h;
-    app.firstElementChild && app.classList.remove('view-enter');
-    void app.offsetWidth; app.classList.add('view-enter');
-    if (p === 'yazi') $all('#prose').forEach(addEndmark);
+    var ed = $('#ed'); if (ed) ed.setAttribute('data-for', r[2]);
+    if (fromNav) { app.classList.remove('view-enter'); void app.offsetWidth; app.classList.add('view-enter'); }
+    $all('#prose').forEach(function (el) { if (p === 'yazi' || r[1] === 'onizle') addEndmark(el); });
     if (after) after();
-    var y = (!fromNav && scrollMemo[location.hash]) || 0;
     window.scrollTo(0, y);
-    if (fromNav) scrollMemo[location.hash] = 0;
-    void prevHash;
   }
-
   function bindProgress() {
     var bar = $('#progress'); if (!bar) return;
-    function upd() {
-      var max = document.documentElement.scrollHeight - window.innerHeight;
-      bar.style.width = (max > 0 ? Math.min(100, window.scrollY / max * 100) : 0) + '%';
-    }
+    function upd() { var max = document.documentElement.scrollHeight - window.innerHeight; bar.style.width = (max > 0 ? Math.min(100, window.scrollY / max * 100) : 0) + '%'; }
     window.removeEventListener('scroll', window.__mProg || function () {});
     window.__mProg = upd; window.addEventListener('scroll', upd, { passive: true }); upd();
   }
   function bindSearch() {
-    var q = $('#q'); searchResults('');
-    var t; q.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { searchResults(q.value); }, 120); });
-    q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { rememberSearch(q.value); q.blur(); } });
-    q.addEventListener('change', function () { rememberSearch(q.value); });
+    var qi = $('#q'); searchResults('');
+    var t; qi.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { searchResults(qi.value); }, 120); });
+    qi.addEventListener('keydown', function (e) { if (e.key === 'Enter') { rememberSearch(qi.value); qi.blur(); } });
+    qi.addEventListener('change', function () { rememberSearch(qi.value); });
   }
+  function isReaderRoute() { var p = route()[0] || ''; return /^(|yazi|bolumler|bolum|yazar|arsiv|sayi|profil)$/.test(p); }
 
   // ------------------------------------------------------------------ eylemler
   document.addEventListener('click', function (e) {
     var t = e.target.closest('[data-go],[data-act],[data-tab]'); if (!t) return;
-    if (t.hasAttribute('data-tab')) { e.preventDefault(); var to = t.getAttribute('data-tab'); if ('#' + to !== location.hash && !(to === '/' && (location.hash === '' || location.hash === '#/'))) go(to); else window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (t.hasAttribute('data-tab')) {
+      e.preventDefault(); var to = t.getAttribute('data-tab');
+      if ('#' + to !== location.hash && !(to === '/' && (location.hash === '' || location.hash === '#/'))) go(to); else window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (t.hasAttribute('data-go')) { e.preventDefault(); go(t.getAttribute('data-go')); return; }
-    var act = t.getAttribute('data-act'), id = t.getAttribute('data-id');
     e.preventDefault();
-    var A = actions[act]; if (A) A(t, id);
+    var A = actions[t.getAttribute('data-act')]; if (A) A(t, t.getAttribute('data-id'));
   });
+
+  function updItem(id, patch, btn) {
+    busy(btn, true);
+    return sb.from('items').update(patch).eq('id', id).select(ITEM_COLS).maybeSingle().then(function (r) {
+      busy(btn, false);
+      if (r.error) throw r.error;
+      if (!r.data) throw new Error('Bu yazıyı değiştirme yetkin yok.');
+      setItem(r.data); return r.data;
+    }, function (e) { busy(btn, false); throw e; });
+  }
+  function updDesk(slots) {
+    return sb.from('desk').update({ slots: slots }).eq('id', 1).select('*').maybeSingle().then(function (r) {
+      if (r.error) throw r.error; W.deskRow = r.data; return r.data;
+    });
+  }
+  function keepNote(id) { var n = $('#enote'); if (n && W['item:' + id]) W['item:' + id].editor_note = n.value; }
 
   var actions = {
     back: function (t) { back(t.getAttribute('data-fb')); },
     asReader: function () { S.onboarded = true; save(); replace('/'); },
-    asWriter: function () { S.onboarded = true; if (S.role === 'okur') S.role = 'yazar'; save(); replace('/yaz'); toast('Yazar defterine hoş geldin.'); },
+    toLogin: function () { S.onboarded = true; save(); LOGIN.step = 'email'; go('/giris'); },
+    sendCode: function (t) {
+      var inp = $('#lemail'), email = ((inp && inp.value) || LOGIN.email || '').trim().toLocaleLowerCase('tr-TR');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Geçerli bir e-posta adresi yaz.'); return; }
+      if (Date.now() - LOGIN.sentAt < 60000 && LOGIN.email === email) { toast('Yeni kod için bir dakika bekle.'); return; }
+      busy(t, true);
+      sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: true, emailRedirectTo: CFG.redirect } }).then(function (r) {
+        busy(t, false);
+        if (r.error) { toast(/rate|limit/i.test(r.error.message) ? 'Çok sık deneme yapıldı; birkaç dakika sonra tekrar dene.' : errText(r.error)); return; }
+        LOGIN.email = email; LOGIN.sentAt = Date.now(); LOGIN.step = 'code'; S.loginEmail = email; save(); render(false);
+        toast('Giriş kodu gönderildi.');
+      });
+    },
+    verifyCode: function (t) {
+      var code = (($('#lcode') || {}).value || '').replace(/\D/g, '');
+      if (code.length < 6) { toast('E-postadaki kodu eksiksiz yaz.'); return; }
+      busy(t, true);
+      sb.auth.verifyOtp({ email: LOGIN.email, token: code, type: 'email' }).then(function (r) {
+        busy(t, false);
+        if (r.error) { toast(/expired|invalid/i.test(r.error.message) ? 'Kod hatalı ya da süresi dolmuş.' : errText(r.error)); return; }
+        LOGIN.step = 'email'; afterLogin();
+      });
+    },
+    changeEmail: function () { LOGIN.step = 'email'; render(false); },
+    saveProfile: function (t) {
+      var name = ($('#pname').value || '').trim(), cls = ($('#pclass').value || '').trim();
+      if (name.split(/\s+/).length < 2) { toast('Adını ve soyadını yaz.'); return; }
+      busy(t, true);
+      sb.from('profiles').update({ full_name: name, class_info: cls }).eq('id', ME.user.id).select('*').maybeSingle().then(function (r) {
+        busy(t, false);
+        if (r.error) { toast(errText(r.error)); return; }
+        ME.profile = r.data; LOGIN.step = 'email'; replace('/yaz');
+        if (ME.profile.role === 'aday') toast('Başvurun editöre iletildi.');
+      });
+    },
+    recheck: function () { loadProfile().then(function () { W = {}; render(false); toast(isWriter() ? 'Yazar hesabın açıldı.' : 'Başvurun hâlâ editörde.'); }); },
+    logout: function () { confirmSheet('Çıkış yapılsın mı?', 'Taslakların sunucuda kalır; tekrar giriş yaptığında karşına çıkar.', 'Çıkış yap', 'doLogout'); },
+    doLogout: function () { closeSheet(); sb.auth.signOut().then(function () { W = {}; ME.user = null; ME.profile = null; replace('/profil'); render(false); toast('Çıkış yapıldı.'); }); },
+    refresh: function () {
+      toast('Denetleniyor…');
+      loadContent().then(function (ch) { toast(ch ? 'Yeni içerik indirildi.' : 'Her şey güncel.'); render(false); }).catch(function (e) { toast(errText(e)); });
+    },
+
     save: function (t, id) {
       var i = S.saved.indexOf(id); if (i >= 0) S.saved.splice(i, 1); else S.saved.unshift(id); save();
       var on = S.saved.indexOf(id) >= 0;
@@ -856,38 +1046,40 @@
       var on = S.follows.indexOf(id) >= 0; t.textContent = on ? 'Takip ediliyor' : 'Takip et';
       t.classList.toggle('dark', on); t.classList.toggle('outline', !on);
     },
-    searchFor: function (t) { var q = t.getAttribute('data-q'); var inp = $('#q'); inp.value = q; rememberSearch(q); searchResults(q); },
-    notif: function () { S.notif = !S.notif; save(); render(false); toast(S.notif ? 'Yeni sayı çıktığında bildirim gelecek (sunucu bağlanınca).' : 'Bildirimler kapatıldı.'); },
-    role: function () {
-      sheet('<div class="h20">Hesap türü</div><p class="ui14 muted" style="margin:6px 0 8px">Deneme sürümünde rolleri buradan değiştirerek okur, yazar ve editör ekranlarını deneyebilirsin.</p>' +
-        [['okur', 'Okur'], ['yazar', 'Yazar'], ['editor', 'Editör']].map(function (r) {
-          return '<button class="opt" data-act="setRole" data-id="' + r[0] + '"><span>' + r[1] + '</span>' + (S.role === r[0] ? '<span class="accent">' + I.tik.replace('<svg', '<svg width="20" height="20"') + '</span>' : '') + '</button>';
-        }).join(''));
-    },
-    setRole: function (t, id) { S.role = id; S.onboarded = true; save(); closeSheet(); render(false); toast({ okur: 'Okur', yazar: 'Yazar', editor: 'Editör' }[id] + ' hesabına geçildi.'); },
-    reset: function () {
-      sheet('<div class="h20">Deneme verilerini sıfırla</div><p class="ui14 muted" style="margin:6px 0 16px">Kaydedilenler, taslaklar, editör kararları ve yayımlanan sayılar silinir; uygulama ilk açıldığı haline döner.</p>' +
-        '<div class="row"><button class="btn outline grow" data-act="closeSheet">Vazgeç</button><button class="btn primary grow" data-act="doReset">Sıfırla</button></div>');
-    },
-    doReset: function () { S = defaults(); save(); applyTextSize(); closeSheet(); replace('/hosgeldin'); toast('Deneme verileri sıfırlandı.'); },
+    searchFor: function (t) { var qs = t.getAttribute('data-q'); $('#q').value = qs; rememberSearch(qs); searchResults(qs); },
     closeSheet: function () { closeSheet(); },
 
+    // yazar
     wtab: function (t) { S.writerTab = t.getAttribute('data-t'); save(); render(false); },
-    newDraft: function () {
-      var id = 'n' + (S.seq++);
-      S.desk.items[id] = { author: S.desk.me, section: 'kose', status: 'taslak', edited: today(), title: '', dek: '', img: '', imgCap: '', credit: '', html: '' };
-      save(); go('/yaz/duzenle/' + id);
+    newDraft: function (t) {
+      busy(t, true);
+      sb.from('items').insert({ section: 'kose', author_id: ME.user.id }).select(ITEM_COLS).single().then(function (r) {
+        busy(t, false);
+        if (r.error) { toast(errText(r.error)); return; }
+        setItem(r.data); delete W.mine; go('/yaz/duzenle/' + r.data.id);
+      });
     },
     openItem: function (t, id) {
-      var it = S.desk.items[id];
-      if (it.status === 'taslak') go('/yaz/duzenle/' + id);
+      var it = W.mine && W.mine[id]; if (it) W['item:' + id] = it;
+      if (!it || it.status === 'taslak') go('/yaz/duzenle/' + id);
       else if (it.status === 'duzeltme') go('/yaz/geri-bildirim/' + id);
-      else if (it.status === 'yayinda' && it.articleId) go('/yazi/' + it.articleId);
+      else if (it.status === 'yayinda' && it.article_id && art(it.article_id)) go('/yazi/' + it.article_id);
       else go('/yaz/onizle/' + id);
     },
-    preview: function (t, id) { save(); go('/yaz/onizle/' + id); },
+    preview: function (t, id) { flushSave(id).then(function () { go('/yaz/onizle/' + id); }); },
     pickCover: function (t, id) {
-      pickImage(function (url) { var it = S.desk.items[id]; var old = it.img; it.img = url; if (save()) render(false); else it.img = old; });
+      pickImage(function (url) {
+        var it = W['item:' + id]; it.img = url; dirty[id] = true; flushSave(id);
+        var b = $('.cover-pick'); if (b) b.innerHTML = '<img src="' + esc(url) + '" alt=""><span class="ui14" style="font-weight:500">Kapak görselini değiştir</span>';
+      });
+    },
+    deleteDraft: function (t, id) { confirmSheet('Taslak silinsin mi?', 'Bu işlem geri alınamaz.', 'Sil', 'doDelete', id); },
+    doDelete: function (t, id) {
+      closeSheet(); dirty[id] = false; clearTimeout(saveTimer);
+      sb.from('items').delete().eq('id', id).then(function (r) {
+        if (r.error) { toast(errText(r.error)); return; }
+        delete W['item:' + id]; delete W.mine; replace('/yaz'); toast('Taslak silindi.');
+      });
     },
     guide: function () {
       sheet('<div class="h20">Yazım kılavuzu</div><div class="ui14 gap12 mt12" style="font-size:15px;line-height:22px">' +
@@ -903,72 +1095,108 @@
       closeSheet(); var ed = $('#ed'); ed.focus(); restoreRange(); document.execCommand('createLink', false, url); ed.dispatchEvent(new Event('input'));
     },
     submit: function (t, id) {
-      var it = S.desk.items[id], n = words(it.html);
-      var missing = [];
+      var it = W['item:' + id]; if (!it) return;
+      var n = words(it.html), cartoon = it.section === 'karikatur', missing = [];
       if (!(it.title || '').trim()) missing.push('başlık');
-      if (!(it.dek || '').trim()) missing.push('spot');
-      if (!it.cartoon && n < 30) missing.push('en az 30 kelimelik metin');
+      if (!cartoon && !(it.dek || '').trim()) missing.push('spot');
+      if (cartoon && !it.img) missing.push('karikatür görseli');
+      if (!cartoon && n < 30) missing.push('en az 30 kelimelik metin');
       if (missing.length) { toast('Göndermeden önce ekle: ' + missing.join(', ') + '.'); return; }
-      var re = it.status === 'duzeltme';
-      sheet('<div class="h20">' + (re ? 'Yazı tekrar gönderilsin mi?' : 'Yazı editöre gönderilsin mi?') + '</div>' +
-        '<p class="ui14 muted" style="margin:6px 0 16px">Editör inceleyene kadar yazıyı düzenleyemezsin. ' + fmtInt(n) + ' kelime · ' + minutes(n) + ' dk okuma.</p>' +
-        '<div class="row"><button class="btn outline grow" data-act="closeSheet">Vazgeç</button><button class="btn primary grow" data-act="doSubmit" data-id="' + id + '">Gönder</button></div>');
+      confirmSheet(it.status === 'duzeltme' ? 'Yazı tekrar gönderilsin mi?' : 'Yazı editöre gönderilsin mi?',
+        'Editör inceleyene kadar yazıyı düzenleyemezsin. ' + fmtInt(n) + ' kelime · ' + minutes(n) + ' dk okuma.', 'Gönder', 'doSubmit', id);
     },
     doSubmit: function (t, id) {
-      var it = S.desk.items[id], re = it.status === 'duzeltme';
-      it.status = 'editorde'; it.sent = nowStamp(); it.edited = today();
-      if (re) { it.resolved = (it.resolved || []).concat(it.comments || []); it.comments = []; }
-      save(); closeSheet(); S.writerTab = 'editorde'; save(); replace('/yaz');
-      toast(re ? 'Yazın tekrar gönderildi.' : 'Yazın editöre gönderildi.');
+      var re = W['item:' + id].status === 'duzeltme';
+      flushSave(id).then(function () { return updItem(id, { status: 'editorde', cartoon: W['item:' + id].section === 'karikatur' }, t); }).then(function () {
+        closeSheet(); delete W.mine; S.writerTab = 'editorde'; save(); replace('/yaz');
+        toast(re ? 'Yazın tekrar gönderildi.' : 'Yazın editöre gönderildi.');
+      }).catch(function (e) { toast(errText(e)); });
     },
 
+    // editör
     dfilter: function (t) { S.deskFilter = t.getAttribute('data-t'); save(); render(false); },
-    review: function (t, id) { go('/editor/incele/' + id); },
+    review: function (t, id) { if (W.desk && W.desk[id]) W['item:' + id] = W.desk[id]; go('/editor/incele/' + id); },
     addComment: function (t, id) {
-      var q = lastSel.text;
+      var qs = lastSel.text;
       sheet('<div class="h20">Kenar yorumu</div>' +
-        (q ? '<p class="ui14" style="margin:8px 0 0"><mark class="c">' + esc(q.length > 140 ? q.slice(0, 140) + '…' : q) + '</mark></p>' : '<p class="ui14 muted" style="margin:6px 0 0">Metinde bir yer seçmedin; yorum yazının sonuna genel yorum olarak eklenecek.</p>') +
+        (qs ? '<p class="ui14" style="margin:8px 0 0"><mark class="c">' + esc(qs.length > 140 ? qs.slice(0, 140) + '…' : qs) + '</mark></p>' : '<p class="ui14 muted" style="margin:6px 0 0">Metinde bir yer seçmedin; yorum yazının sonuna genel yorum olarak eklenecek.</p>') +
         '<textarea class="textarea plain mt12" id="cnote" rows="3" placeholder="Yorumun"></textarea>' +
         '<div class="row mt16"><button class="btn outline grow" data-act="closeSheet">Vazgeç</button><button class="btn primary grow" data-act="saveComment" data-id="' + id + '">Ekle</button></div>');
       setTimeout(function () { var c = $('#cnote'); if (c) c.focus(); }, 60);
     },
     saveComment: function (t, id) {
       var note = ($('#cnote').value || '').trim(); if (!note) { toast('Yorum boş olamaz.'); return; }
-      var it = S.desk.items[id]; it.comments = it.comments || [];
-      if (lastSel.text && lastSel.where === 'dek') it.comments.push({ target: 'dek', note: note });
-      else it.comments.push({ quote: lastSel.text || '', note: note });
-      lastSel = { text: '', where: '' }; window.getSelection().removeAllRanges();
-      keepNote(id); save(); closeSheet(); render(false); toast('Yorum eklendi.');
+      keepNote(id);
+      var it = W['item:' + id], list = (it.comments || []).slice(), by = (ME.profile.full_name || 'Editör') + ', editör';
+      if (lastSel.text && lastSel.where === 'dek') list.push({ target: 'dek', note: note, by: by });
+      else list.push({ quote: lastSel.text || '', note: note, by: by });
+      updItem(id, { comments: list, editor_note: it.editor_note }, t).then(function () {
+        lastSel = { text: '', where: '' }; window.getSelection().removeAllRanges(); closeSheet(); render(false); toast('Yorum eklendi.');
+      }).catch(function (e) { toast(errText(e)); });
     },
     requestFix: function (t, id) {
-      keepNote(id); var it = S.desk.items[id];
-      if (!(it.comments || []).length && !(it.editorNote || '').trim()) { toast('Önce bir kenar yorumu ya da yazara not ekle.'); return; }
-      it.status = 'duzeltme'; unslot(id); save(); replace('/editor'); toast('Yazı düzeltme için yazara gönderildi.');
+      keepNote(id); var it = W['item:' + id];
+      if (!(it.comments || []).length && !(it.editor_note || '').trim()) { toast('Önce bir kenar yorumu ya da yazara not ekle.'); return; }
+      var slots = W.deskRow ? W.deskRow.slots.map(function (s) { return s.item === id ? { key: s.key, name: s.name, item: null } : s; }) : null;
+      updItem(id, { status: 'duzeltme', editor_note: it.editor_note }, t).then(function () { return slots ? updDesk(slots) : null; })
+        .then(function () { delete W.desk; replace('/editor'); toast('Yazı düzeltme için yazara gönderildi.'); }).catch(function (e) { toast(errText(e)); });
     },
-    approve: function (t, id) { keepNote(id); S.desk.items[id].status = 'onaylandi'; save(); render(false); toast('Yazı onaylandı.'); },
+    approve: function (t, id) {
+      keepNote(id);
+      updItem(id, { status: 'onaylandi', editor_note: W['item:' + id].editor_note }, t).then(function () { render(false); toast('Yazı onaylandı.'); }).catch(function (e) { toast(errText(e)); });
+    },
     toIssue: function (t, id) {
-      keepNote(id); save();
-      sheet('<div class="h20">Sayı ' + S.desk.nextIssue.no + '’de nereye?</div><p class="ui14 muted" style="margin:6px 0 8px">Dolu bir yeri seçersen oradaki yazı listeye geri döner.</p>' +
-        S.desk.slots.map(function (s, i) {
-          var cur = s.item && S.desk.items[s.item];
-          return '<button class="opt" data-act="placeSlot" data-id="' + id + '" data-i="' + i + '"><span>' + esc(s.name) + '</span><span class="meta" style="max-width:55%;text-align:right">' + (cur ? esc(cur.title) : 'Boş') + '</span></button>';
+      keepNote(id);
+      var d = W.deskRow; if (!d) { toast('Sayı planı yükleniyor, birazdan tekrar dene.'); need('deskRow', loadDesk); return; }
+      sheet('<div class="h20">Sayı ' + d.next_no + '’de nereye?</div><p class="ui14 muted" style="margin:6px 0 8px">Dolu bir yeri seçersen oradaki yazı listeye geri döner.</p>' +
+        d.slots.map(function (s, i) {
+          var cur = s.item && W.desk && W.desk[s.item];
+          return '<button class="opt" data-act="placeSlot" data-id="' + id + '" data-i="' + i + '"><span>' + esc(s.name) + '</span><span class="meta" style="max-width:55%;text-align:right">' + (s.item ? esc(cur ? cur.title : 'Dolu') : 'Boş') + '</span></button>';
         }).join(''));
     },
     placeSlot: function (t, id) {
-      var i = +t.getAttribute('data-i'); unslot(id);
-      S.desk.slots[i].item = id; S.desk.items[id].status = 'onaylandi'; save(); closeSheet(); replace('/editor/onay/' + id);
+      var i = +t.getAttribute('data-i');
+      var slots = W.deskRow.slots.map(function (s, k) { var item = s.item === id ? null : s.item; if (k === i) item = id; return { key: s.key, name: s.name, item: item }; });
+      updItem(id, { status: 'onaylandi', editor_note: W['item:' + id].editor_note }).then(function () { return updDesk(slots); })
+        .then(function () { closeSheet(); replace('/editor/onay/' + id); }).catch(function (e) { toast(errText(e)); });
     },
-    unslot: function (t) { var i = +t.getAttribute('data-i'); S.desk.slots[i].item = null; save(); render(false); },
+    unslot: function (t) {
+      var i = +t.getAttribute('data-i'), slots = W.deskRow.slots.map(function (s, k) { return k === i ? { key: s.key, name: s.name, item: null } : s; });
+      updDesk(slots).then(function () { render(false); }).catch(function (e) { toast(errText(e)); });
+    },
     toDesk: function () { replace('/editor'); },
     publishIssue: function () {
-      var nx = S.desk.nextIssue;
-      sheet('<div class="h20">Sayı ' + nx.no + ' yayımlansın mı?</div><p class="ui14 muted" style="margin:6px 0 16px">Sayı planındaki yazılar kapağa çıkar, Sayı ' + currentIssue().no + ' arşive geçer. Boş yerler bu sayıda yer almaz.</p>' +
-        '<div class="row"><button class="btn outline grow" data-act="closeSheet">Vazgeç</button><button class="btn primary grow" data-act="doPublish">Yayımla</button></div>');
+      var d = W.deskRow; if (!d) return;
+      confirmSheet('Sayı ' + d.next_no + ' yayımlansın mı?', 'Sayı planındaki yazılar bütün okurların kapağına çıkar, Sayı ' + (currentIssue() ? currentIssue().no : '') + ' arşive geçer. Boş yerler bu sayıda yer almaz.', 'Yayımla', 'doPublish');
     },
-    doPublish: function () { var no = S.desk.nextIssue.no; publishIssue(); closeSheet(); replace('/'); toast('Sayı ' + no + ' yayımlandı.'); }
+    doPublish: function (t) {
+      busy(t, true);
+      sb.rpc('publish_issue').then(function (r) {
+        busy(t, false);
+        if (r.error) { toast(errText(r.error)); return; }
+        closeSheet(); W = {};
+        loadContent().then(function () { replace('/'); render(false); toast('Sayı ' + r.data + ' yayımlandı.'); });
+      });
+    },
+    approveWriter: function (t, id) { setRole(t, id, 'yazar', 'Yazar onaylandı.'); },
+    rejectWriter: function (t, id) { setRole(t, id, 'reddedildi', 'Başvuru reddedildi.'); },
+    revokeWriter: function (t, id) { confirmSheet('Yazarlık yetkisi kaldırılsın mı?', 'Bu kişi artık yazı gönderemez; yayımlanmış yazıları yerinde kalır.', 'Yetkiyi kaldır', 'doRevoke', id); },
+    doRevoke: function (t, id) { closeSheet(); setRole(t, id, 'aday', 'Yetki kaldırıldı.'); }
   };
-  function keepNote(id) { var n = $('#enote'); if (n) S.desk.items[id].editorNote = n.value; }
-  function unslot(id) { S.desk.slots.forEach(function (s) { if (s.item === id) s.item = null; }); }
+  function setRole(btn, id, roleName, msg) {
+    busy(btn, true);
+    sb.from('profiles').update({ role: roleName }).eq('id', id).select('*').maybeSingle().then(function (r) {
+      busy(btn, false);
+      if (r.error || !r.data) { toast(r.error ? errText(r.error) : 'Bu işlem için yetkin yok.'); return; }
+      W.people = W.people.map(function (p) { return p.id === id ? r.data : p; }); render(false); toast(msg);
+    });
+  }
 
+  // ------------------------------------------------------------------ açılış
   render(false);
+  loadProfile().then(function () { render(false); }).catch(function () { ME.ready = true; render(false); });
+  loadContent().then(function (changed) { if (changed && isReaderRoute()) render(false); }).catch(function () { /* çevrimdışı: önbellek */ });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') loadContent().then(function (ch) { if (ch && isReaderRoute()) render(false); }).catch(function () {});
+  });
 })();
