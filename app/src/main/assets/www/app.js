@@ -102,9 +102,17 @@
 
   // ------------------------------------------------------------------ yazar/editör verisi (bellekte)
   var W = {};          // items, desk, people
-  var loading = {}, retryAt = {};
+  var loading = {}, retryAt = {}, stale = {};
+  function markStale() { for (var i = 0; i < arguments.length; i++) stale[arguments[i]] = true; }
   function need(key, loader) {
-    if (W[key] !== undefined) return true;
+    if (W[key] !== undefined) {
+      if (stale[key] && !loading[key]) {
+        stale[key] = false; loading[key] = true;
+        loader().then(function (v) { W[key] = v; loading[key] = false; render(false); })
+          .catch(function () { loading[key] = false; });
+      }
+      return true;
+    }
     if (!loading[key] && !(retryAt[key] > Date.now())) {
       loading[key] = true;
       loader().then(function (v) { W[key] = v; loading[key] = false; render(false); })
@@ -567,6 +575,8 @@
     var shown = items.filter(function (it) { return inTab(it, S.writerTab); });
     var pub = items.filter(function (it) { return it.status === 'yayinda'; }).length;
     var wait = items.filter(function (it) { return /editorde|incelemede|onaylandi/.test(it.status); }).length;
+    var fix = items.filter(function (it) { return it.status === 'duzeltme'; }).length;
+    if (fix) h += '<button class="note mt16" style="display:block;width:100%;text-align:left" data-act="wtab" data-t="duzeltme"><b>Editör ' + fix + ' yazında düzeltme istedi.</b> Yorumları görmek için dokun.</button>';
     h += '<div class="row mt16" style="gap:8px"><div class="stat"><b>' + pub + '</b><span class="meta">Yayımlanan yazı</span></div><div class="stat"><b>' + wait + '</b><span class="meta">Editörde bekleyen</span></div></div>' +
       '<h2 class="h24 mt24">Yazılarım</h2><div class="chips mt12">' + tabs.map(function (t) {
         var n = items.filter(function (it) { return inTab(it, t[0]); }).length;
@@ -912,8 +922,17 @@
   var started = false, lastRoute = '';
   function render(fromNav) {
     var r = route(), p = r[0] || '';
-    // düzenleyiciden çıkarken bekleyen kaydı gönder
-    if (lastRoute.indexOf('yaz/duzenle/') === 0 && location.hash.indexOf('#/yaz/duzenle/') !== 0) flushSave(lastRoute.split('/')[2]);
+    // düzenleyiciden çıkarken bekleyen kaydı gönder; hiç yazılmamış taslağı sil
+    if (lastRoute.indexOf('yaz/duzenle/') === 0 && location.hash.indexOf('#/yaz/duzenle/') !== 0) {
+      var leftId = lastRoute.split('/')[2], li = W['item:' + leftId];
+      if (li && li.status === 'taslak' && !(li.title || '').trim() && !(li.dek || '').trim() && !li.img && !words(li.html)) {
+        dirty[leftId] = false; clearTimeout(saveTimer);
+        sb.from('items').delete().eq('id', leftId).then(function () { delete W['item:' + leftId]; if (W.mine && W.mine[leftId]) { delete W.mine[leftId]; W.mine.order = W.mine.order.filter(function (x) { return x !== leftId; }); render(false); } });
+      } else flushSave(leftId);
+    }
+    if (fromNav && p === 'yaz' && !r[1]) markStale('mine');
+    if (fromNav && p === 'editor' && !r[1]) markStale('desk', 'deskRow', 'people');
+    if (fromNav && /^(yaz|editor)$/.test(p) && r[2] && r[1] !== 'duzenle') markStale('item:' + r[2]);
     lastRoute = r.join('/');
     if (!started) {
       started = true;
@@ -1125,7 +1144,7 @@
     doSubmit: function (t, id) {
       var re = W['item:' + id].status === 'duzeltme';
       flushSave(id).then(function () { return updItem(id, { status: 'editorde', cartoon: W['item:' + id].section === 'karikatur' }, t); }).then(function () {
-        closeSheet(); delete W.mine; S.writerTab = 'editorde'; save(); replace('/yaz');
+        closeSheet(); delete W.mine; S.writerTab = 'hepsi'; save(); replace('/yaz');
         toast(re ? 'Yazın tekrar gönderildi.' : 'Yazın editöre gönderildi.');
       }).catch(function (e) { toast(errText(e)); });
     },
@@ -1156,7 +1175,7 @@
       if (!(it.comments || []).length && !(it.editor_note || '').trim()) { toast('Önce bir kenar yorumu ya da yazara not ekle.'); return; }
       var slots = W.deskRow ? W.deskRow.slots.map(function (s) { return s.item === id ? { key: s.key, name: s.name, item: null } : s; }) : null;
       updItem(id, { status: 'duzeltme', editor_note: it.editor_note }, t).then(function () { return slots ? updDesk(slots) : null; })
-        .then(function () { delete W.desk; replace('/editor'); toast('Yazı düzeltme için yazara gönderildi.'); }).catch(function (e) { toast(errText(e)); });
+        .then(function () { markStale('desk', 'deskRow'); back('/editor'); toast('Yazı düzeltme için yazara gönderildi.'); }).catch(function (e) { toast(errText(e)); });
     },
     approve: function (t, id) {
       keepNote(id);
@@ -1181,7 +1200,7 @@
       var i = +t.getAttribute('data-i'), slots = W.deskRow.slots.map(function (s, k) { return k === i ? { key: s.key, name: s.name, item: null } : s; });
       updDesk(slots).then(function () { render(false); }).catch(function (e) { toast(errText(e)); });
     },
-    toDesk: function () { replace('/editor'); },
+    toDesk: function () { markStale('desk', 'deskRow'); back('/editor'); },
     publishIssue: function () {
       var d = W.deskRow; if (!d) return;
       confirmSheet('Sayı ' + d.next_no + ' yayımlansın mı?', 'Sayı planındaki yazılar bütün okurların kapağına çıkar, Sayı ' + (currentIssue() ? currentIssue().no : '') + ' arşive geçer. Boş yerler bu sayıda yer almaz.', 'Yayımla', 'doPublish');
@@ -1214,6 +1233,10 @@
   loadProfile().then(function () { render(false); }).catch(function () { ME.ready = true; render(false); });
   loadContent().then(function (changed) { if (changed && isReaderRoute()) render(false); }).catch(function () { /* çevrimdışı: önbellek */ });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') loadContent().then(function (ch) { if (ch && isReaderRoute()) render(false); }).catch(function () {});
+    if (document.visibilityState !== 'visible') return;
+    loadContent().then(function (ch) { if (ch && isReaderRoute()) render(false); }).catch(function () {});
+    var r = route();
+    if (r[0] === 'yaz' && !r[1]) { markStale('mine'); render(false); }
+    if (r[0] === 'editor' && !r[1]) { markStale('desk', 'deskRow', 'people'); render(false); }
   });
 })();
