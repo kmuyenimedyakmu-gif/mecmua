@@ -136,7 +136,18 @@
     need(key, function () { return loadItem(id); });
     return undefined;
   }
-  function setItem(row) { W['item:' + row.id] = row; ['mine', 'desk'].forEach(function (k) { if (W[k] && W[k][row.id]) W[k][row.id] = row; }); }
+  // Bellekteki yazı nesnesi tek kalır: düzenleyici aynı nesneye yazar, sunucu yanıtı onun üstüne işlenir.
+  function setItem(row, onlyServerFields) {
+    var cur = W['item:' + row.id];
+    if (cur) {
+      if (onlyServerFields) {
+        ['status', 'sent_at', 'edited_at', 'comments', 'resolved', 'editor_note', 'issue', 'article_id', 'profiles', 'cartoon'].forEach(function (k) { if (k in row) cur[k] = row[k]; });
+      } else { Object.assign(cur, row); }
+      row = cur;
+    }
+    W['item:' + row.id] = row;
+    ['mine', 'desk'].forEach(function (k) { if (W[k] && W[k][row.id]) W[k][row.id] = row; });
+  }
   function itemName(it) { return (it.profiles && (it.profiles.full_name || it.profiles.email)) || 'Yazar'; }
 
   // ------------------------------------------------------------------ yardımcılar
@@ -610,7 +621,7 @@
     dirty[id] = false;
     return sb.from('items').update(patch).eq('id', id).select(ITEM_COLS).maybeSingle().then(function (r) {
       if (r.error) throw r.error;
-      if (r.data) { var keepHtml = it.html; setItem(r.data); r.data.html = keepHtml; }
+      if (r.data) setItem(r.data, true);
       var st = $('#savestate'); if (st) st.textContent = 'Kaydedildi';
     }).catch(function (e) { dirty[id] = true; var st = $('#savestate'); if (st) st.textContent = 'Kaydedilemedi'; toast(errText(e)); });
   }
@@ -619,14 +630,19 @@
     var n = words(it.html); el.textContent = fmtInt(n) + ' kelime · ' + minutes(n) + ' dk';
   }
   function bindEditor(id) {
-    var it = W['item:' + id], ed = $('#ed'); if (!it || !ed) return;
+    var ed = $('#ed'); if (!W['item:' + id] || !ed) return;
+    function cur() { return W['item:' + id]; }
     try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* eski tarayıcı */ }
     function touched() { dirty[id] = true; scheduleSave(id); }
-    $all('[data-f]').forEach(function (el) { el.addEventListener('input', function () { it[el.getAttribute('data-f')] = el.value; touched(); }); });
+    $all('[data-f]').forEach(function (el) {
+      var ev = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(ev, function () { cur()[el.getAttribute('data-f')] = el.value; touched(); });
+    });
     ed.addEventListener('input', function () {
       if (ed.innerHTML && !ed.firstElementChild && ed.textContent.trim()) document.execCommand('formatBlock', false, 'p');
-      it.html = sanitize(ed.innerHTML); touched(); updateWordCount(id);
+      cur().html = sanitize(ed.innerHTML); touched(); updateWordCount(id);
     });
+    ed.addEventListener('blur', function () { cur().html = sanitize(ed.innerHTML); if (dirty[id]) flushSave(id); });
     ed.addEventListener('paste', function (e) {
       e.preventDefault();
       var text = (e.clipboardData || window.clipboardData).getData('text/plain');
@@ -1096,6 +1112,7 @@
     },
     submit: function (t, id) {
       var it = W['item:' + id]; if (!it) return;
+      var edEl = $('#ed'); if (edEl) { var h = sanitize(edEl.innerHTML); if (h !== it.html) { it.html = h; dirty[id] = true; } }
       var n = words(it.html), cartoon = it.section === 'karikatur', missing = [];
       if (!(it.title || '').trim()) missing.push('başlık');
       if (!cartoon && !(it.dek || '').trim()) missing.push('spot');
