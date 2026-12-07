@@ -21,9 +21,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Gizli imzayı hazırla
+        env:
+          MECMUA_IMZA: ${{ secrets.MECMUA_IMZA }}
+        run: |
+          if [ -z "$MECMUA_IMZA" ]; then echo "MECMUA_IMZA gizli anahtarı tanımlı değil (Settings > Secrets and variables > Actions)."; exit 1; fi
+          echo "$MECMUA_IMZA" | base64 -d > app/imza.keystore
+
       - name: APK derle
         run: |
-          base64 -d app/imza.b64 > app/imza.keystore
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk Mecmua.apk
