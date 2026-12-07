@@ -131,8 +131,8 @@
     return sb.from('items').select(ITEM_COLS).eq('author_id', ME.user.id).order('edited_at', { ascending: false }).then(q).then(indexItems);
   }
   function loadDeskItems() {
-    return sb.from('items').select(ITEM_COLS).in('status', ['editorde', 'incelemede', 'onaylandi', 'duzeltme'])
-      .order('sent_at', { ascending: false, nullsFirst: false }).then(q).then(indexItems);
+    return sb.from('items').select(ITEM_COLS).in('status', ['editorde', 'incelemede', 'onaylandi', 'duzeltme', 'taslak'])
+      .order('edited_at', { ascending: false }).then(q).then(indexItems);
   }
   function indexItems(rows) { var m = { order: [] }; rows.forEach(function (r) { m[r.id] = r; m.order.push(r.id); }); return m; }
   function loadItem(id) { return sb.from('items').select(ITEM_COLS).eq('id', id).maybeSingle().then(q); }
@@ -156,6 +156,7 @@
     W['item:' + row.id] = row;
     ['mine', 'desk'].forEach(function (k) { if (W[k] && W[k][row.id]) W[k][row.id] = row; });
   }
+  function isEmptyDraft(it) { return it && it.status === 'taslak' && !(it.title || '').trim() && !(it.dek || '').trim() && !it.img && !words(it.html); }
   function itemName(it) { return (it.profiles && (it.profiles.full_name || it.profiles.email)) || 'Yazar'; }
 
   // ------------------------------------------------------------------ yardımcılar
@@ -805,20 +806,33 @@
     var h = topbar('Editör masası', { back: '/profil', sans: true }) + '<div class="screen pad" style="padding-top:20px"><div class="label">Editör hesabı</div><h1 class="h32 mt8">Gelen yazılar</h1>';
     if (!(r1 && r2 && r3)) return h + loadingBox() + '</div>';
     var all = W.desk.order.map(function (id) { return W.desk[id]; }), f = S.deskFilter;
-    var filters = [['hepsi', 'Tümü'], ['editorde', 'Yeni'], ['incelemede', 'İncelemede'], ['onaylandi', 'Onaylandı'], ['duzeltme', 'Yazarda']];
-    var lbl = { editorde: ['Yeni', 'red'], incelemede: ['İncelemede', 'ink'], onaylandi: ['Onaylandı', 'green'], duzeltme: ['Düzeltme istendi', ''] };
-    var shown = all.filter(function (it) { return f === 'hepsi' || it.status === f; });
+    var filters = [['hepsi', 'Tümü'], ['editorde', 'Yeni'], ['incelemede', 'İncelemede'], ['onaylandi', 'Onaylandı'], ['duzeltme', 'Yazarda'], ['taslak', 'Taslaklar']];
+    var lbl = { editorde: ['Yeni', 'red'], incelemede: ['İncelemede', 'ink'], onaylandi: ['Onaylandı', 'green'], duzeltme: ['Düzeltme istendi', ''], taslak: ['Taslak', ''] };
+    function inF(it, k) { return k === 'hepsi' ? it.status !== 'taslak' : it.status === k; }
+    var shown = all.filter(function (it) { return inF(it, f); });
+    var empties = all.filter(isEmptyDraft);
     h += '<div class="chips mt16">' + filters.map(function (x) {
-      var n = all.filter(function (it) { return x[0] === 'hepsi' || it.status === x[0]; }).length;
+      var n = all.filter(function (it) { return inF(it, x[0]); }).length;
       return '<button class="chip' + (f === x[0] ? ' on' : '') + '" data-act="dfilter" data-t="' + x[0] + '">' + x[1] + ' <span class="n">' + n + '</span></button>';
-    }).join('') + '</div><div class="list mt8">' +
+    }).join('') + '</div>';
+    if (f === 'taslak') {
+      h += '<p class="meta mt12">Yazarların henüz göndermediği taslaklar. Uzun süredir bekleyen ya da boş kalanları silerek masayı temiz tutabilirsin.</p>' +
+        (empties.length ? '<button class="btn outline block mt12" data-act="cleanEmpty">Boş taslakları temizle (' + empties.length + ')</button>' : '');
+    }
+    h += '<div class="list mt8">' +
       (shown.length ? shown.map(function (it) {
         var n = words(it.html), l = lbl[it.status];
+        if (it.status === 'taslak') {
+          return '<div class="item" style="align-items:center"><div class="grow gap4"><div class="row between"><span class="tag">Taslak</span><span class="meta">Son düzenleme: ' + esc(fmtDate(it.edited_at)) + '</span></div>' +
+            '<div class="label mt8">' + esc(sec(it.section).label) + '</div><h3 class="h18">' + esc(it.title || 'Başlıksız yazı') + '</h3>' +
+            '<div class="meta">' + esc(itemName(it)) + ' · ' + fmtInt(n) + ' kelime</div></div>' +
+            '<button class="btn outline sm" data-act="deleteItem" data-id="' + it.id + '">Sil</button></div>';
+        }
         return '<button class="item" style="width:100%;text-align:left;align-items:center" data-act="review" data-id="' + it.id + '"><div class="grow gap4">' +
           '<div class="row between"><span class="tag ' + l[1] + '">' + l[0] + '</span><span class="meta">' + esc(fmtStamp(it.sent_at)) + '</span></div>' +
           '<div class="label mt8">' + esc(sec(it.section).label) + '</div><h3 class="h18">' + esc(it.title || 'Başlıksız yazı') + '</h3>' +
           '<div class="meta">' + esc(itemName(it)) + (it.section === 'karikatur' ? ' · Karikatür' : ' · ' + fmtInt(n) + ' kelime') + '</div></div>' + I.ileri + '</button>';
-      }).join('') : emptyBox('Bu listede yazı yok', 'Yazarlar yazı gönderdiğinde burada görünür.')) + '</div>';
+      }).join('') : emptyBox('Bu listede yazı yok', f === 'taslak' ? 'Bekleyen taslak yok.' : 'Yazarlar yazı gönderdiğinde burada görünür.')) + '</div>';
 
     var d = W.deskRow;
     if (d) {
@@ -875,7 +889,8 @@
     h += articleBody(a, { dekHtml: mb.dek, afterDek: mb.dekCard ? '<div class="mt12">' + mb.dekCard + '</div>' : '', bodyHtml: mb.body, noAuthorBox: true, bylineExtra: 'Gönderim: ' + fmtStamp(it.sent_at) + ' · ' + a.mins + ' dk okuma' });
     if (!a.cartoon) h += '<div class="pad"><button class="btn outline block mt8" data-act="addComment" data-id="' + id + '">+ Kenar yorumu ekle</button>' +
       '<p class="meta mt8">Yorum eklemek istediğin cümleyi basılı tutarak seç, sonra bu düğmeye dokun.</p></div>';
-    h += '<div class="pad mt24"><label class="field"><span>Yazara not</span><textarea class="textarea plain" id="enote" rows="3" placeholder="Yazara genel bir not bırak">' + esc(it.editor_note || '') + '</textarea></label></div>';
+    h += '<div class="pad mt24"><label class="field"><span>Yazara not</span><textarea class="textarea plain" id="enote" rows="3" placeholder="Yazara genel bir not bırak">' + esc(it.editor_note || '') + '</textarea></label>' +
+      '<button class="link mt16" style="color:var(--muted);display:block" data-act="deleteItem" data-id="' + id + '">Bu yazıyı masadan sil</button></div>';
     var placed = W.deskRow && W.deskRow.slots.filter(function (s) { return s.item === id; })[0];
     h += '<div class="actionbar mt24" style="padding-left:16px;padding-right:16px"><button class="btn outline" data-act="requestFix" data-id="' + id + '">Düzeltme iste</button>' +
       (it.status === 'onaylandi' ? '' : '<button class="btn dark" data-act="approve" data-id="' + id + '">Onayla</button>') +
@@ -1217,8 +1232,45 @@
     approveWriter: function (t, id) { setRole(t, id, 'yazar', 'Yazar onaylandı.'); },
     rejectWriter: function (t, id) { setRole(t, id, 'reddedildi', 'Başvuru reddedildi.'); },
     revokeWriter: function (t, id) { confirmSheet('Yazarlık yetkisi kaldırılsın mı?', 'Bu kişi artık yazı gönderemez; yayımlanmış yazıları yerinde kalır.', 'Yetkiyi kaldır', 'doRevoke', id); },
-    doRevoke: function (t, id) { closeSheet(); setRole(t, id, 'aday', 'Yetki kaldırıldı.'); }
+    doRevoke: function (t, id) { closeSheet(); setRole(t, id, 'aday', 'Yetki kaldırıldı.'); },
+
+    // editör: yazı ve taslak silme
+    deleteItem: function (t, id) {
+      var it = W['item:' + id] || (W.desk && W.desk[id]); if (!it) return;
+      confirmSheet('Yazı silinsin mi?', '“' + (it.title || 'Başlıksız yazı') + '” (' + itemName(it) + ') kalıcı olarak silinecek. Bu işlem geri alınamaz.', 'Sil', 'doDeleteItem', id);
+    },
+    doDeleteItem: function (t, id) {
+      busy(t, true);
+      deleteItems([id]).then(function () {
+        closeSheet(); toast('Yazı silindi.');
+        if (route()[0] === 'editor' && route()[1] === 'incele') back('/editor'); else render(false);
+      }).catch(function (e) { busy(t, false); toast(errText(e)); });
+    },
+    cleanEmpty: function () {
+      var n = W.desk ? W.desk.order.filter(function (id) { return isEmptyDraft(W.desk[id]); }).length : 0;
+      if (!n) return;
+      confirmSheet('Boş taslaklar silinsin mi?', 'Başlığı, spotu ve metni boş olan ' + n + ' taslak silinecek.', 'Temizle', 'doCleanEmpty');
+    },
+    doCleanEmpty: function (t) {
+      busy(t, true);
+      var ids = W.desk.order.filter(function (id) { return isEmptyDraft(W.desk[id]); });
+      deleteItems(ids).then(function () { closeSheet(); render(false); toast(ids.length + ' boş taslak silindi.'); })
+        .catch(function (e) { busy(t, false); toast(errText(e)); });
+    }
   };
+  function deleteItems(ids) {
+    return sb.from('items').delete().in('id', ids).then(function (r) {
+      if (r.error) throw r.error;
+      ids.forEach(function (id) {
+        delete W['item:' + id];
+        ['desk', 'mine'].forEach(function (k) { if (W[k] && W[k][id]) { delete W[k][id]; W[k].order = W[k].order.filter(function (x) { return x !== id; }); } });
+      });
+      var d = W.deskRow;
+      if (d && d.slots.some(function (s) { return ids.indexOf(s.item) >= 0; })) {
+        return updDesk(d.slots.map(function (s) { return ids.indexOf(s.item) >= 0 ? { key: s.key, name: s.name, item: null } : s; }));
+      }
+    });
+  }
   function setRole(btn, id, roleName, msg) {
     busy(btn, true);
     sb.from('profiles').update({ role: roleName }).eq('id', id).select('*').maybeSingle().then(function (r) {
