@@ -7,6 +7,8 @@ create table if not exists public.profiles (
   full_name text,
   class_info text,
   role text not null default 'aday' check (role in ('aday','yazar','editor','reddedildi')),
+  img text,
+  bio text,
   created_at timestamptz not null default now()
 );
 
@@ -128,6 +130,28 @@ end $$;
 drop trigger if exists profiles_protect on public.profiles;
 create trigger profiles_protect before update on public.profiles
   for each row execute function public.protect_profile();
+
+-- profil değişince yayımlanmış yazar kaydı da güncellensin (ad, sınıf, fotoğraf, tanıtım)
+create or replace function public.sync_author() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.img is not null and new.img !~ '^https://[a-z0-9]+\.supabase\.co/storage/' then
+    new.img := old.img;
+  end if;
+  update public.authors set
+    name = coalesce(nullif(new.full_name, ''), name),
+    class_info = new.class_info,
+    img = new.img,
+    bio = new.bio,
+    short = coalesce(nullif(case when length(new.bio) > 160 then left(new.bio, 157) || '…' else new.bio end, ''), short)
+  where user_id = new.id;
+  return new;
+end $$;
+
+drop trigger if exists profiles_sync on public.profiles;
+create trigger profiles_sync before update on public.profiles
+  for each row execute function public.sync_author();
+
 
 -- yazar yalnızca kendi taslağını düzenleyip editöre gönderebilir; yorumlara ve karara dokunamaz
 create or replace function public.protect_item() returns trigger
@@ -257,8 +281,9 @@ begin
     au := it.author_id::text;
     if not exists (select 1 from public.authors where id = au) then
       select * into prof from public.profiles where id = it.author_id;
-      insert into public.authors (id, user_id, name, class_info, short)
-      values (au, it.author_id, coalesce(nullif(prof.full_name,''), split_part(prof.email,'@',1)), prof.class_info, 'Mecmua yazarı.');
+      insert into public.authors (id, user_id, name, class_info, short, bio, img)
+      values (au, it.author_id, coalesce(nullif(prof.full_name,''), split_part(prof.email,'@',1)), prof.class_info,
+              coalesce(nullif(case when length(prof.bio) > 160 then left(prof.bio, 157) || '…' else prof.bio end,''), 'Mecmua yazarı.'), prof.bio, prof.img);
     end if;
     is_cartoon := it.cartoon or it.section = 'karikatur';
     aid := 'y' || substr(replace(it.id::text,'-',''), 1, 12);

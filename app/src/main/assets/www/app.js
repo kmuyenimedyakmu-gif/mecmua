@@ -126,7 +126,7 @@
     return 'Bir sorun oldu: ' + m;
   }
   function q(res) { if (res.error) throw res.error; return res.data; }
-  var ITEM_COLS = '*, profiles(full_name, email, class_info)';
+  var ITEM_COLS = '*, profiles(full_name, email, class_info, img)';
   function loadMyItems() {
     return sb.from('items').select(ITEM_COLS).eq('author_id', ME.user.id).order('edited_at', { ascending: false }).then(q).then(indexItems);
   }
@@ -245,12 +245,18 @@
       return '<a href="#' + t[1] + '" data-tab="' + t[1] + '" class="' + (active === t[0] ? 'on' : '') + '">' + I[t[0]] + '<span>' + t[2] + '</span></a>';
     }).join('') + '</nav>';
   }
-  function initials(name) { return String(name || '?').split(/\s+/).map(function (p) { return p.charAt(0); }).join('').slice(0, 2).toLocaleUpperCase('tr-TR'); }
-  function avatar(id, size, nameOverride) {
-    var a = C.authors[id], cls = 'avatar' + (size ? ' s' + size : '');
-    if (a && a.img) return '<img class="' + cls + '" src="' + esc(a.img) + '" alt="">';
-    return '<span class="' + cls + '">' + esc(initials(nameOverride || (a && a.name))) + '</span>';
+  // yazar fotoğrafı; fotoğraf yoksa baş harf yerine sade bir siluet
+  var SILUET = '<svg viewBox="0 0 24 24" width="58%" height="58%" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8.4" r="4.3"/><path d="M3.4 21.5c.8-4.6 4.3-7.4 8.6-7.4s7.8 2.8 8.6 7.4z"/></svg>';
+  function face(img, size) {
+    var cls = 'avatar' + (size ? ' s' + size : '');
+    if (img && /^(img\/|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/)/i.test(img)) return '<img class="' + cls + '" src="' + esc(img) + '" alt="">';
+    return '<span class="' + cls + ' bos">' + SILUET + '</span>';
   }
+  function avatar(id, size, imgOverride) {
+    var a = C.authors[id];
+    return face((a && a.img) || imgOverride, size);
+  }
+  function myImg() { return ME.profile && ME.profile.img; }
   function loadingBox(text) { return '<div class="empty mt16"><p class="ui14 muted" style="margin:0">' + esc(text || 'Yükleniyor…') + '</p></div>'; }
 
   // ------------------------------------------------------------------ yazı gövdesi
@@ -302,7 +308,7 @@
   }
   function byline(a, extra) {
     var name = a.authorName || author(a.author).name;
-    return '<div class="row mt16">' + avatar(a.author, 48, name) + '<div class="grow"><div class="ui14" style="font-weight:500">' +
+    return '<div class="row mt16">' + avatar(a.author, 48, a.authorImg) + '<div class="grow"><div class="ui14" style="font-weight:500">' +
       (a.cartoon ? 'Çizen: ' : 'Yazan: ') + esc(name) + '</div><div class="meta">' + esc(extra || (a.date + ' · ' + a.mins + ' dk okuma')) + '</div></div></div>';
   }
   function emptyBox(title, text) {
@@ -327,19 +333,33 @@
   function vCover() {
     var iss = currentIssue(); if (!iss) return notFound();
     var lead = art(iss.lead);
-    var h = '<header class="cover-head"><div class="masthead">Mecmua</div>' + searchBtn() +
-      '<div class="label">Sayı ' + iss.no + ' · ' + esc(trUpper(iss.date)) + '</div></header><div class="screen has-nav">';
-    h += '<img class="hero" src="' + esc(iss.cover) + '" alt="">';
-    h += '<div class="pad"><div class="row between" style="height:44px;border-bottom:1px solid var(--rule)"><span class="label muted">Haftanın sayısı</span>' +
-      '<a class="link" href="#/sayi/' + iss.no + '" data-go="/sayi/' + iss.no + '">Bu sayıyı oku</a></div>';
+    var others = (iss.items || []).map(art).filter(function (a) { return a && !a.cartoon; });
+    // 1) dergi kapağı: tam ekran görsel, üstte logo, altta kapak satırları
+    var h = '<div class="screen has-nav"><section class="mag-cover">' +
+      '<img class="mc-img" src="' + esc(iss.cover) + '" alt="">' +
+      '<div class="mc-top"><div class="mc-meta"><span>Sayı ' + iss.no + '</span><span>' + esc(iss.date) + '</span></div>' +
+      '<div class="masthead">Mecmua</div><div class="mc-sub">Yeni Medya’nın haftalık dergisi</div></div>' +
+      '<a class="icon-btn mc-search" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>';
     if (lead) {
-      h += '<a class="gap4" style="display:block;padding:20px 0 24px" href="#/yazi/' + lead.id + '" data-go="/yazi/' + lead.id + '">' +
-        '<div class="label">' + esc(sec(lead.section).label) + '</div><h2 class="h32 mt8">' + esc(lead.title) + '</h2>' +
-        (lead.cartoon ? '' : '<p class="dek mt8">' + esc(lead.dek) + '</p>') +
-        '<div class="meta mt12" style="color:var(--ink)">Yazan: ' + esc(author(lead.author).name) + '</div><div class="meta">' + lead.mins + ' dk okuma</div></a>';
+      h += '<div class="mc-lines"><a class="mc-lead" href="#/yazi/' + lead.id + '" data-go="/yazi/' + lead.id + '">' +
+        '<div class="mc-kicker">' + esc(sec(lead.section).label) + '</div><div class="mc-title">' + esc(lead.title) + '</div>' +
+        '<div class="mc-by">' + esc(author(lead.author).name) + '</div></a>' +
+        others.slice(0, 2).map(function (a) {
+          return '<a class="mc-line" href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '"><b>' + esc(author(a.author).name) + '</b>' + esc(a.title) + '</a>';
+        }).join('') + '</div>';
     }
-    var items = (iss.items || []).map(art).filter(Boolean);
-    if (items.length) h += '<hr class="rule"><h2 class="h24 mt24">Bu Sayıda</h2><div class="list mt8">' + items.map(function (a) { return articleRow(a, { thumb: true }); }).join('') + '</div>';
+    h += '</section>';
+    // 2) içindekiler: sayfa numaralı, görselsiz dergi fihristi
+    var contents = (iss.contents && iss.contents.length) ? iss.contents :
+      [iss.lead].concat(iss.items || [], iss.cartoon ? [iss.cartoon] : [], iss.more || []).map(function (id, k) { return [String(4 + k * 6).padStart(2, '0'), id]; });
+    h += '<div class="pad"><div class="row between mt24" style="align-items:baseline"><h2 class="h24">İçindekiler</h2>' +
+      '<a class="link" href="#/sayi/' + iss.no + '" data-go="/sayi/' + iss.no + '">Sayı ' + iss.no + '</a></div><ol class="toc mt8">' +
+      contents.map(function (c) {
+        var a = art(c[1]); if (!a) return '';
+        return '<li><a href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '"><span class="toc-page">' + esc(c[0]) + '</span><span class="toc-body">' +
+          '<span class="toc-sec">' + (a.id === iss.lead ? 'Kapak konusu · ' : '') + esc(sec(a.section).name) + '</span>' +
+          '<span class="toc-title">' + esc(a.title) + '</span><span class="toc-by">' + (a.cartoon ? 'Çizen: ' : '') + esc(author(a.author).name) + '</span></span></a></li>';
+      }).join('') + '</ol>';
     var cols = (C.columnists || []).filter(function (id) { return C.authors[id]; });
     if (cols.length) {
       h += '<hr class="rule mt16"><h2 class="h24 mt24">Köşe Yazarları</h2><div class="col-row mt16">' + cols.map(function (id) {
@@ -354,10 +374,8 @@
         (c.img ? '<img class="wide-img" src="' + esc(c.img) + '" alt="">' : '') +
         '<p class="dek sm mt12" style="color:var(--ink)">' + esc(c.imgCap || ('“' + c.title + '”')) + '</p><div class="caption">Çizim: ' + esc(author(c.author).name) + '</div></a>';
     }
-    var more = (iss.more || []).map(art).filter(Boolean);
-    if (more.length) h += '<hr class="rule mt24"><h2 class="h24 mt24">Ayrıca</h2><div class="list mt8">' + more.map(function (a) { return articleRow(a, { thumb: true }); }).join('') + '</div>';
     if (iss.brief && iss.brief.length) {
-      h += '<hr class="rule mt16"><h2 class="h24 mt24">Kampüsten Kısa Kısa</h2><div class="gap16 mt16">' + iss.brief.map(function (b) {
+      h += '<hr class="rule mt24"><h2 class="h24 mt24">Kampüsten Kısa Kısa</h2><div class="gap16 mt16">' + iss.brief.map(function (b) {
         return '<div><div class="h18" style="font-size:16px">' + esc(b[0]) + '</div><p class="ui14 muted" style="margin:2px 0 0">' + esc(b[1]) + '</p></div>';
       }).join('') + '</div>';
     }
@@ -394,15 +412,17 @@
   }
 
   function vSections() {
-    var h = topbar('Bölümler', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
-      '<div class="label">Dergi rehberi</div><h1 class="h32 mt8">Bölümler</h1><p class="dek mt8">Haberden karikatüre, Mecmua’nın sekiz bölümü.</p><div class="list mt16">';
     var all = allArticles();
+    var h = topbar('Bölümler', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
+      '<div class="label">Dergi rehberi</div><h1 class="h32 mt8">Bölümler</h1><p class="dek mt8">Haberden karikatüre, Mecmua’nın sekiz bölümü.</p>' +
+      '<div class="sec-grid mt24">';
     D.sections.forEach(function (s) {
-      var latest = all.filter(function (a) { return a.section === s.slug; })[0];
-      h += '<a class="item" href="#/bolum/' + s.slug + '" data-go="/bolum/' + s.slug + '"><span class="num sm" style="padding-top:4px">' + s.no + '</span>' +
-        '<div class="grow gap4"><div class="h20">' + esc(s.name) + '</div><div class="ui14 muted">' + esc(s.desc) + '</div>' +
-        (latest ? '<div class="meta" style="color:var(--ink);font-family:var(--serif);font-size:14px;line-height:19px;margin-top:6px">' + esc(latest.title) + '</div>' : '') + '</div>' +
-        '<img class="thumb tall" src="' + esc(latest && latest.img || s.img) + '" alt=""></a>';
+      var list = all.filter(function (a) { return a.section === s.slug; }), latest = list[0];
+      h += '<a class="sec-tile" href="#/bolum/' + s.slug + '" data-go="/bolum/' + s.slug + '">' +
+        '<span class="st-img"><img src="' + esc(s.img) + '" alt=""><span class="st-no">' + s.no + '</span></span>' +
+        '<span class="st-name">' + esc(s.name) + '</span>' +
+        '<span class="st-desc">' + esc(s.desc) + '</span>' +
+        '<span class="st-count">' + (list.length ? list.length + ' yazı' : 'Yakında') + '</span></a>';
     });
     return h + '</div></div>' + nav('bolumler');
   }
@@ -478,6 +498,11 @@
     var roleName = !p ? 'Okur hesabı' : { aday: 'Yazar başvurusu', yazar: 'Yazar hesabı', editor: 'Editör hesabı', reddedildi: 'Okur hesabı' }[p.role];
     var h = topbar('Profil', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
       '<div class="label">' + roleName + '</div><h1 class="h32 mt8">Okuma Defterim</h1><p class="dek mt8">Sakladığın yazılar ve takip ettiğin kalemler.</p>';
+    if (p && isWriter()) {
+      h += '<a class="card row mt16" style="align-items:center;gap:14px;text-decoration:none;color:inherit" href="#/profil/duzenle" data-go="/profil/duzenle">' + face(p.img, 56) +
+        '<div class="grow gap4"><div class="h18">' + esc(p.full_name || p.email) + '</div><div class="meta">' + esc(p.class_info || 'Bölüm ve sınıf eklenmedi') + '</div>' +
+        '<div class="ui14" style="color:var(--accent);font-weight:500">' + (p.img && p.bio ? 'Yazar profilini düzenle' : 'Fotoğraf ve kısa tanıtım ekle') + '</div></div>' + I.ileri + '</a>';
+    }
     if (isEditor()) h += '<a class="setting mt8" href="#/editor" data-go="/editor" style="color:var(--accent);font-weight:500"><span>Editör masası</span><span class="row" style="gap:4px;color:var(--muted)">Editör ' + I.ileri + '</span></a>';
     h += '<h2 class="h24 mt24">Kaydedilenler</h2><div class="list mt8">' +
       (S.saved.length ? S.saved.map(function (id) { var a = art(id); return a ? articleRow(a, { meta: esc(a.date) + ' · ' + a.mins + ' dk okuma' }) : ''; }).join('') : emptyBox('Henüz kaydettiğin yazı yok', 'Bir yazıyı okurken “Kaydet”e dokun.')) + '</div>';
@@ -489,6 +514,7 @@
     if (p) {
       h += '<div class="setting"><span>E-posta</span><span class="muted ui14">' + esc(p.email || '') + '</span></div>' +
         (p.full_name ? '<div class="setting"><span>Ad soyad</span><span class="muted ui14">' + esc(p.full_name) + '</span></div>' : '') +
+        (p.full_name ? '<button class="setting" data-go="/profil/duzenle"><span>Profil bilgilerini düzenle</span>' + I.ileri + '</button>' : '') +
         '<button class="setting" data-act="logout"><span>Çıkış yap</span>' + I.ileri + '</button>';
     } else {
       h += '<button class="setting" data-act="toLogin"><span>Yazar girişi</span>' + I.ileri + '</button>';
@@ -496,8 +522,38 @@
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.2 · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.3 · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
+  }
+
+  // ------------------------------------------------------------------ yazar profili düzenleme
+  var PE = null;
+  function shortBio(b) { b = (b || '').trim(); return b.length > 160 ? b.slice(0, 157).replace(/\s+\S*$/, '') + '…' : b; }
+  function vProfileEdit() {
+    var p = ME.profile;
+    if (!ME.ready) return topbar('Yazar profili', { back: '/profil', sans: true }) + '<div class="screen pad">' + loadingBox() + '</div>';
+    if (!p) { setTimeout(function () { replace('/profil'); }, 0); return ''; }
+    if (!PE || PE.id !== p.id) PE = { id: p.id, name: p.full_name || '', cls: p.class_info || '', bio: p.bio || '', img: p.img || '' };
+    var canPhoto = isWriter();
+    return topbar('Yazar profili', { back: '/profil', sans: true }) + '<div class="screen pad" style="padding-top:20px">' +
+      '<div class="label">Okurların gördüğü</div><h1 class="h32 mt8">Yazar profilin</h1>' +
+      '<p class="dek sm mt8">Fotoğrafın ve tanıtımın yazılarının altında ve yazar sayfanda görünür.</p>' +
+      '<div class="row mt24" style="gap:18px;align-items:center">' + face(PE.img, 96) + '<div style="display:flex;flex-direction:column;gap:10px;align-items:flex-start">' +
+      (canPhoto ? '<button class="btn outline sm" data-act="pickAvatar">' + (PE.img ? 'Fotoğrafı değiştir' : 'Fotoğraf ekle') + '</button>' +
+        (PE.img ? '<button class="link" style="color:var(--muted)" data-act="dropAvatar">Fotoğrafı kaldır</button>' : '<span class="meta">Yüzünün net göründüğü kare bir fotoğraf en iyisi.</span>')
+        : '<span class="meta">Fotoğraf, yazar başvurun onaylanınca eklenebilir.</span>') +
+      '</div></div>' +
+      '<label class="field mt24"><span>Ad soyad</span><input class="input" id="pe-name" autocomplete="name" value="' + esc(PE.name) + '"></label>' +
+      '<label class="field mt16"><span>Bölüm ve sınıf</span><input class="input" id="pe-cls" placeholder="Yeni Medya ve İletişim, 2. sınıf" value="' + esc(PE.cls) + '"></label>' +
+      '<label class="field mt16"><span>Kısa tanıtım</span><textarea class="textarea plain" id="pe-bio" maxlength="240" placeholder="Neler yazdığını bir iki cümleyle anlat.">' + esc(PE.bio) + '</textarea></label>' +
+      '<div class="meta mt8" id="pe-count">' + PE.bio.length + ' / 240</div>' +
+      '<button class="btn primary block mt24" data-act="saveAuthorProfile">Kaydet</button></div>';
+  }
+  function bindProfileEdit() {
+    [['pe-name', 'name'], ['pe-cls', 'cls'], ['pe-bio', 'bio']].forEach(function (f) {
+      var el = $('#' + f[0]); if (!el) return;
+      el.addEventListener('input', function () { PE[f[1]] = el.value; if (f[1] === 'bio') $('#pe-count').textContent = el.value.length + ' / 240'; });
+    });
   }
 
   // ================================================================== GİRİŞ
@@ -570,6 +626,8 @@
     var h = topbar('Yaz') + '<div class="screen has-nav pad" style="padding-top:20px"><div class="label">Yazar defteri</div>' +
       '<div class="row between mt8"><h1 class="h32">Merhaba, ' + esc(first) + '</h1><button class="btn primary sm" data-act="newDraft">Yeni yazı</button></div>';
     if (!ready) return h + loadingBox() + '</div>' + nav('yaz');
+    if (!ME.profile.img) h += '<a class="card row mt16" style="align-items:center;gap:12px;text-decoration:none;color:inherit" href="#/profil/duzenle" data-go="/profil/duzenle">' + face('', 48) +
+      '<div class="grow"><div class="ui14" style="font-weight:500">Yazar profiline fotoğraf ekle</div><div class="meta">Okurlar yazılarının altında seni fotoğrafınla görsün.</div></div>' + I.ileri + '</a>';
     var items = (W.mine ? W.mine.order : []).map(function (id) { return W.mine[id]; });
     var tabs = [['hepsi', 'Tümü'], ['taslak', 'Taslaklar'], ['editorde', 'Editörde'], ['duzeltme', 'Düzeltme istendi'], ['yayinda', 'Yayında']];
     function inTab(it, t) { return t === 'hepsi' || it.status === t || (t === 'editorde' && /incelemede|onaylandi/.test(it.status)); }
@@ -697,8 +755,8 @@
   }
 
   // görsel seçme ve sunucuya yükleme
-  var pickCb = null, pickSmall = false;
-  function pickImage(cb, small) { pickCb = cb; pickSmall = !!small; var f = $('#filepick'); f.value = ''; f.click(); }
+  var pickCb = null, pickSmall = false, pickSquare = false;
+  function pickImage(cb, small) { pickCb = cb; pickSquare = small === 'kare'; pickSmall = !!small; var f = $('#filepick'); f.value = ''; f.click(); }
   $('#filepick').addEventListener('change', function () {
     var file = this.files && this.files[0]; if (!file || !pickCb) return;
     var cb = pickCb; pickCb = null;
@@ -706,9 +764,11 @@
     reader.onload = function () {
       var img = new Image();
       img.onload = function () {
-        var max = pickSmall ? 1000 : 1400, w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
+        var sx = 0, sy = 0, w = img.width, h = img.height;
+        if (pickSquare) { var m = Math.min(w, h); sx = (w - m) / 2; sy = (h - m) / 2; w = h = m; }
+        var max = pickSquare ? 600 : pickSmall ? 1000 : 1400, k = Math.min(1, max / Math.max(w, h));
         var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        c.getContext('2d').drawImage(img, sx, sy, w, h, 0, 0, c.width, c.height);
         toast('Görsel yükleniyor…');
         c.toBlob(function (blob) {
           var path = ME.user.id + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.jpg';
@@ -727,7 +787,7 @@
 
   function draftAsArticle(it) {
     var n = words(it.html);
-    return { id: it.id, section: it.section, title: it.title || 'Başlıksız yazı', dek: it.dek, author: it.author_id, authorName: itemName(it), mins: minutes(n),
+    return { id: it.id, section: it.section, title: it.title || 'Başlıksız yazı', dek: it.dek, author: it.author_id, authorName: itemName(it), authorImg: (it.profiles && it.profiles.img) || (ME.user && it.author_id === ME.user.id ? myImg() : ''), mins: minutes(n),
       date: fmtDate(it.edited_at), img: it.img, imgCap: it.img_cap,
       credit: it.credit ? (it.section === 'foto' ? 'Fotoğraf: ' : 'Çizim: ') + it.credit : '', html: it.html, cartoon: it.cartoon || it.section === 'karikatur' };
   }
@@ -852,13 +912,13 @@
     var writers = W.people.filter(function (p) { return p.role === 'yazar'; });
     h += '<h2 class="h24 mt32">Yazar başvuruları</h2><div class="list mt8">' +
       (cands.length ? cands.map(function (p) {
-        return '<div class="item" style="align-items:flex-start"><span class="avatar">' + esc(initials(p.full_name)) + '</span><div class="grow"><div class="h18">' + esc(p.full_name) + '</div>' +
+        return '<div class="item" style="align-items:flex-start">' + face(p.img, 48) + '<div class="grow"><div class="h18">' + esc(p.full_name) + '</div>' +
           '<div class="meta" style="word-break:break-all">' + esc(p.email || '') + '</div>' + (p.class_info ? '<div class="meta">' + esc(p.class_info) + '</div>' : '') +
           '<div class="row mt8" style="gap:8px"><button class="btn outline sm" data-act="rejectWriter" data-id="' + p.id + '">Reddet</button><button class="btn primary sm" data-act="approveWriter" data-id="' + p.id + '">Yazar olarak onayla</button></div></div></div>';
       }).join('') : emptyBox('Bekleyen başvuru yok', 'Öğrenciler giriş yapıp adını yazınca başvurusu burada görünür.')) + '</div>';
     h += '<h2 class="h24 mt24">Yazarlar</h2><div class="list mt8">' +
       (writers.length ? writers.map(function (p) {
-        return '<div class="item" style="align-items:center"><span class="avatar">' + esc(initials(p.full_name)) + '</span><div class="grow"><div class="h18">' + esc(p.full_name || p.email) + '</div>' +
+        return '<div class="item" style="align-items:center">' + face(p.img, 48) + '<div class="grow"><div class="h18">' + esc(p.full_name || p.email) + '</div>' +
           '<div class="meta">' + esc(p.email || '') + '</div></div><button class="link" style="color:var(--muted)" data-act="revokeWriter" data-id="' + p.id + '">Yetkiyi kaldır</button></div>';
       }).join('') : emptyBox('Henüz yazar yok', 'Onayladığın öğrenciler burada listelenir.')) + '</div>';
     return h + '</div>';
@@ -946,6 +1006,7 @@
       } else flushSave(leftId);
     }
     if (fromNav && p === 'yaz' && !r[1]) markStale('mine');
+    if (fromNav && p === 'profil' && r[1] === 'duzenle') PE = null;
     if (fromNav && p === 'editor' && !r[1]) markStale('desk', 'deskRow', 'people');
     if (fromNav && /^(yaz|editor)$/.test(p) && r[2] && r[1] !== 'duzenle') markStale('item:' + r[2]);
     lastRoute = r.join('/');
@@ -965,6 +1026,7 @@
     else if (p === 'arsiv') h = vArchive();
     else if (p === 'sayi') h = vIssue(r[1]);
     else if (p === 'ara') { h = vSearch(); after = bindSearch; }
+    else if (p === 'profil' && r[1] === 'duzenle') { h = vProfileEdit(); after = bindProfileEdit; }
     else if (p === 'profil') h = vProfile();
     else if (p === 'yaz' && !r[1]) h = vWriter();
     else if (p === 'yaz' && r[1] === 'duzenle') { h = vEditor(r[2]); after = function () { bindEditor(r[2]); }; }
@@ -997,7 +1059,7 @@
     qi.addEventListener('keydown', function (e) { if (e.key === 'Enter') { rememberSearch(qi.value); qi.blur(); } });
     qi.addEventListener('change', function () { rememberSearch(qi.value); });
   }
-  function isReaderRoute() { var p = route()[0] || ''; return /^(|yazi|bolumler|bolum|yazar|arsiv|sayi|profil)$/.test(p); }
+  function isReaderRoute() { var r = route(), p = r[0] || ''; if (p === 'profil' && r[1]) return false; return /^(|yazi|bolumler|bolum|yazar|arsiv|sayi|profil)$/.test(p); }
 
   // ------------------------------------------------------------------ eylemler
   document.addEventListener('click', function (e) {
@@ -1064,6 +1126,24 @@
         if (r.error) { toast(errText(r.error)); return; }
         ME.profile = r.data; LOGIN.step = 'email'; replace('/yaz');
         if (ME.profile.role === 'aday') toast('Başvurun editöre iletildi.');
+      });
+    },
+    pickAvatar: function () { pickImage(function (url) { if (PE) PE.img = url; render(false); }, 'kare'); },
+    dropAvatar: function () { if (PE) PE.img = ''; render(false); },
+    saveAuthorProfile: function (t) {
+      if (!PE) return;
+      var name = PE.name.trim().replace(/\s+/g, ' '), cls = PE.cls.trim(), bio = PE.bio.trim();
+      if (name.split(' ').length < 2) { toast('Adını ve soyadını yaz.'); return; }
+      busy(t, true);
+      sb.from('profiles').update({ full_name: name, class_info: cls, bio: bio || null, img: PE.img || null }).eq('id', ME.user.id).select('*').maybeSingle().then(function (r) {
+        busy(t, false);
+        if (r.error) { toast(errText(r.error)); return; }
+        if (!r.data) { toast('Profil kaydedilemedi.'); return; }
+        ME.profile = r.data; PE = null;
+        var a = C.authors[ME.user.id];
+        if (a) { a.name = name; a.cls = cls; a.img = r.data.img; a.bio = bio; if (bio) a.short = shortBio(bio); }
+        loadContent().catch(function () {});
+        back('/profil'); toast('Profilin kaydedildi.');
       });
     },
     recheck: function () { loadProfile().then(function () { W = {}; render(false); toast(isWriter() ? 'Yazar hesabın açıldı.' : 'Başvurun hâlâ editörde.'); }); },
