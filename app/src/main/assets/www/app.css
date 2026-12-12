@@ -250,3 +250,25 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .st-name { font-family: var(--display); font-weight: 700; font-size: 21px; line-height: 24px; margin-top: 10px; letter-spacing: -0.01em; }
 .st-desc { font-family: var(--serif); font-style: italic; font-size: 14px; line-height: 19px; color: var(--muted); margin-top: 3px; }
 .st-count { font-family: var(--sans); font-size: 11px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); margin-top: 6px; }
+
+/* ---------- Yeni Medya FM: canlı yayın düğmesi ---------- */
+.radyo { position: fixed; z-index: 40; bottom: calc(16px + env(safe-area-inset-bottom)); right: max(14px, calc((100vw - 560px) / 2 + 14px));
+  display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 6px 0 0; border: 1px solid var(--ink); border-radius: 24px; background: var(--paper);
+  color: var(--ink); box-shadow: 0 6px 18px rgba(20,20,20,.18); cursor: pointer; font: inherit; max-width: 48px; overflow: hidden; transition: max-width .25s ease, background .2s; }
+body.has-nav .radyo { bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom)); }
+body.no-radio:not(.radio-on) .radyo { display: none; }
+.radyo .r-ic { position: relative; flex: none; width: 46px; height: 46px; display: grid; place-items: center; }
+.radyo .r-txt { display: flex; flex-direction: column; align-items: flex-start; white-space: nowrap; padding-right: 12px; line-height: 1.15; }
+.radyo strong { font-family: var(--serif); font-size: 14px; font-weight: 600; }
+.radyo small { font-size: 11px; letter-spacing: .04em; color: var(--muted); }
+.radyo:hover, .radyo:focus-visible, .radyo[data-state="on"], .radyo[data-state="loading"] { max-width: 220px; }
+.radyo[data-state="on"] { background: var(--ink); color: var(--paper); }
+.radyo[data-state="on"] small { color: #E8C9C4; }
+.radyo .r-eq { position: absolute; right: 6px; top: 7px; display: none; gap: 2px; align-items: flex-end; height: 10px; }
+.radyo[data-state="on"] .r-eq { display: flex; }
+.radyo .r-eq b { width: 3px; height: 4px; background: var(--accent); animation: req .9s ease-in-out infinite; }
+.radyo .r-eq b:nth-child(2) { animation-delay: .2s; } .radyo .r-eq b:nth-child(3) { animation-delay: .4s; }
+@keyframes req { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+.radyo[data-state="loading"] .r-ic svg { animation: rpulse 1s ease-in-out infinite; }
+@keyframes rpulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .radyo, .radyo .r-eq b, .radyo .r-ic svg { animation: none; transition: none; } }

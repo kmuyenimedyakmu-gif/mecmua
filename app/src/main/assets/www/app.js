@@ -201,6 +201,11 @@
   function busy(btn, on) { if (!btn) return; btn.disabled = !!on; btn.style.opacity = on ? '.5' : ''; }
 
   // ------------------------------------------------------------------ simgeler
+  var WEB = 'https://kmuyenimedyakmu-gif.github.io/mecmua/';
+  var APK = 'https://github.com/kmuyenimedyakmu-gif/mecmua/releases/download/son-surum/Mecmua.apk';
+  var IN_APP = !!window.AndroidMecmua;
+  var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var STANDALONE = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
   var I = {
     kapak: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2"/><path d="M7 9h7M7 12h7M7 15h4"/></svg>',
     bolumler: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h1M4 12h1M4 18h1"/></svg>',
@@ -519,10 +524,14 @@
     } else {
       h += '<button class="setting" data-act="toLogin"><span>Yazar girişi</span>' + I.ileri + '</button>';
     }
+    h += '</div><h2 class="h24 mt24">Mecmua her yerde</h2><div class="mt8">';
+    if (IOS && !STANDALONE && !IN_APP) h += '<div class="card mt8"><div class="ui14" style="font-weight:600">iPhone’da uygulama gibi kullan</div><p class="meta" style="margin:4px 0 0">Safari’de alttaki Paylaş düğmesine dokun, “Ana Ekrana Ekle”yi seç. Mecmua simgesiyle ana ekranına gelir.</p></div>';
+    if (!IN_APP) h += '<a class="setting" href="' + APK + '" target="_blank" rel="noopener"><span>Android uygulamasını indir</span>' + I.ileri + '</a>';
+    h += '<button class="setting" data-act="shareSite"><span>Mecmua’yı paylaş</span><span class="muted ui14">' + WEB.replace('https://', '').replace(/\/$/, '') + '</span></button>';
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.3 · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.4' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
@@ -1046,6 +1055,8 @@
     $all('#prose').forEach(function (el) { if (p === 'yazi' || r[1] === 'onizle') addEndmark(el); });
     if (after) after();
     window.scrollTo(0, y);
+    document.body.classList.toggle('has-nav', !!app.querySelector('.nav'));
+    document.body.classList.toggle('no-radio', p === 'giris' || p === 'hosgeldin' || (p === 'yaz' && r[1] === 'duzenle'));
   }
   function bindProgress() {
     var bar = $('#progress'); if (!bar) return;
@@ -1099,7 +1110,7 @@
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Geçerli bir e-posta adresi yaz.'); return; }
       if (Date.now() - LOGIN.sentAt < 60000 && LOGIN.email === email) { toast('Yeni kod için bir dakika bekle.'); return; }
       busy(t, true);
-      sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: true, emailRedirectTo: CFG.redirect } }).then(function (r) {
+      sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: true, emailRedirectTo: IN_APP ? CFG.redirect : location.origin + location.pathname } }).then(function (r) {
         busy(t, false);
         if (r.error) { toast(/rate|limit/i.test(r.error.message) ? 'Çok sık deneme yapıldı; birkaç dakika sonra tekrar dene.' : errText(r.error)); return; }
         LOGIN.email = email; LOGIN.sentAt = Date.now(); LOGIN.step = 'code'; S.loginEmail = email; save(); render(false);
@@ -1161,10 +1172,16 @@
       toast(on ? 'Okuma defterine kaydedildi.' : 'Kaydedilenlerden çıkarıldı.');
     },
     share: function (t, id) {
-      var a = art(id); var text = a.title + ' — ' + author(a.author).name + '\n\n' + (a.dek || '') + '\n\nMecmua, Sayı ' + a.issue;
+      var a = art(id), link = WEB + '#/yazi/' + id;
+      var text = a.title + ' — ' + author(a.author).name + '\n\n' + (a.dek || '') + '\n\nMecmua, Sayı ' + a.issue + '\n' + link;
       if (window.AndroidMecmua) window.AndroidMecmua.share(a.title, text);
-      else if (navigator.share) navigator.share({ title: a.title, text: text }).catch(function () {});
-      else { try { navigator.clipboard.writeText(text); toast('Yazı bilgisi kopyalandı.'); } catch (e) { toast(text); } }
+      else if (navigator.share) navigator.share({ title: a.title, text: (a.dek || a.title), url: link }).catch(function () {});
+      else { try { navigator.clipboard.writeText(link); toast('Yazının bağlantısı kopyalandı.'); } catch (e) { toast(link); } }
+    },
+    shareSite: function () {
+      if (window.AndroidMecmua) window.AndroidMecmua.share('Mecmua', 'Mecmua — Yeni Medya ve İletişim öğrencilerinin haftalık dergisi\n' + WEB);
+      else if (navigator.share) navigator.share({ title: 'Mecmua', url: WEB }).catch(function () {});
+      else { try { navigator.clipboard.writeText(WEB); toast('Bağlantı kopyalandı.'); } catch (e) { toast(WEB); } }
     },
     textsize: function () {
       S.textSize = (S.textSize + 1) % 3; save(); applyTextSize();
@@ -1359,6 +1376,46 @@
       W.people = W.people.map(function (p) { return p.id === id ? r.data : p; }); render(false); toast(msg);
     });
   }
+
+  // ------------------------------------------------------------------ Yeni Medya FM: canlı yayın düğmesi
+  var RADIO_URL = CFG.radio || 'https://stream.zeno.fm/fehl0wb907xuv';
+  var RD = { audio: null, state: 'off', btn: null };
+  var RADIO_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l9-5"/><circle cx="15.5" cy="14" r="3"/><path d="M6.5 12h3M6.5 15h3"/></svg>';
+  function radioSet(st) {
+    RD.state = st; var b = RD.btn; if (!b) return;
+    b.setAttribute('data-state', st);
+    b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
+    b.querySelector('small').textContent = st === 'on' ? 'Yayında · durdur' : st === 'loading' ? 'Bağlanıyor…' : 'Canlı dinle';
+    document.body.classList.toggle('radio-on', st !== 'off');
+  }
+  function radioStop() { if (RD.audio) { RD.audio.pause(); RD.audio.removeAttribute('src'); RD.audio.load(); } radioSet('off'); }
+  function radioToggle() {
+    if (RD.state !== 'off') { radioStop(); return; }
+    if (!RD.audio) {
+      RD.audio = new Audio(); RD.audio.preload = 'none';
+      RD.audio.addEventListener('playing', function () { radioSet('on'); });
+      RD.audio.addEventListener('waiting', function () { if (RD.state !== 'off') radioSet('loading'); });
+      RD.audio.addEventListener('error', function () { if (RD.state !== 'off') { radioSet('off'); toast('Radyoya şu an bağlanılamadı.'); } });
+    }
+    RD.audio.src = RADIO_URL + (RADIO_URL.indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now();
+    radioSet('loading');
+    var pr = RD.audio.play(); if (pr && pr.catch) pr.catch(function () { radioSet('off'); toast('Radyo başlatılamadı.'); });
+    if ('mediaSession' in navigator && window.MediaMetadata) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Yeni Medya FM', artist: 'Canlı yayın · Online Radyo', album: 'Mecmua', artwork: [{ src: 'img/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+        navigator.mediaSession.setActionHandler('pause', radioStop);
+        navigator.mediaSession.setActionHandler('stop', radioStop);
+        navigator.mediaSession.setActionHandler('play', function () { if (RD.state === 'off') radioToggle(); });
+      } catch (e) {}
+    }
+  }
+  (function radioInit() {
+    var b = document.createElement('button');
+    b.className = 'radyo'; b.type = 'button'; b.setAttribute('aria-label', 'Yeni Medya FM canlı yayınını dinle');
+    b.innerHTML = '<span class="r-ic">' + RADIO_IC + '<i class="r-eq"><b></b><b></b><b></b></i></span><span class="r-txt"><strong>Yeni Medya FM</strong><small>Canlı dinle</small></span>';
+    b.addEventListener('click', radioToggle);
+    document.body.appendChild(b); RD.btn = b; radioSet('off');
+  })();
 
   // ------------------------------------------------------------------ açılış
   render(false);
