@@ -10,7 +10,8 @@ window.MECMUA_DATA = {
     { slug: 'elestiri', no: '05', name: 'Eleştiri', label: 'ELEŞTİRİ', desc: 'Film ve medya üzerine okumalar.', img: 'img/projector.jpg' },
     { slug: 'kampus', no: '06', name: 'Kampüs', label: 'KAMPÜS', desc: 'Üniversite yaşamından notlar.', img: 'img/radio.jpg' },
     { slug: 'foto', no: '07', name: 'Foto-Öykü', label: 'FOTO-ÖYKÜ', desc: 'Objektifin anlattığı hikâyeler.', img: 'img/documentary.jpg' },
-    { slug: 'karikatur', no: '08', name: 'Karikatür', label: 'KARİKATÜR', desc: 'Haftanın çizgili yorumu.', img: 'img/cartoon.jpg' }
+    { slug: 'karikatur', no: '08', name: 'Karikatür', label: 'KARİKATÜR', desc: 'Haftanın çizgili yorumu.', img: 'img/cartoon.jpg' },
+    { slug: 'kitap', no: '09', name: 'Kitap', label: 'KİTAP', desc: 'Her hafta yeni çıkan bir kitabın okuması.', img: 'img/kitap.jpg' }
   ],
 
   authors: {

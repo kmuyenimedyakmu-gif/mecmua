@@ -379,6 +379,13 @@
         (c.img ? '<img class="wide-img" src="' + esc(c.img) + '" alt="">' : '') +
         '<p class="dek sm mt12" style="color:var(--ink)">' + esc(c.imgCap || ('“' + c.title + '”')) + '</p><div class="caption">Çizim: ' + esc(author(c.author).name) + '</div></a>';
     }
+    var kitap = (iss.contents || []).map(function (x) { return art(x[1]); }).filter(function (x) { return x && x.section === 'kitap'; })[0];
+    if (kitap) {
+      h += '<hr class="rule mt24"><h2 class="h24 mt24">Haftanın Kitabı</h2><a class="kitap-kart mt16" href="#/yazi/' + kitap.id + '" data-go="/yazi/' + kitap.id + '">' +
+        (kitap.img ? '<img class="kk-img" src="' + esc(kitap.img) + '" alt="">' : '') +
+        '<span class="kk-txt"><span class="kk-ad">' + esc(kitap.title) + '</span><span class="kk-dek">' + esc(kitap.dek || '') + '</span>' +
+        '<span class="meta">' + esc(author(kitap.author).name) + ' · ' + kitap.mins + ' dk</span></span></a>';
+    }
     if (iss.brief && iss.brief.length) {
       h += '<hr class="rule mt24"><h2 class="h24 mt24">Kampüsten Kısa Kısa</h2><div class="gap16 mt16">' + iss.brief.map(function (b) {
         return '<div><div class="h18" style="font-size:16px">' + esc(b[0]) + '</div><p class="ui14 muted" style="margin:2px 0 0">' + esc(b[1]) + '</p></div>';
@@ -419,7 +426,7 @@
   function vSections() {
     var all = allArticles();
     var h = topbar('Bölümler', { right: searchBtn() }) + '<div class="screen has-nav pad" style="padding-top:20px">' +
-      '<div class="label">Dergi rehberi</div><h1 class="h32 mt8">Bölümler</h1><p class="dek mt8">Haberden karikatüre, Mecmua’nın sekiz bölümü.</p>' +
+      '<div class="label">Dergi rehberi</div><h1 class="h32 mt8">Bölümler</h1><p class="dek mt8">Haberden kitaba, Mecmua’nın dokuz bölümü.</p>' +
       '<div class="sec-grid mt24">';
     D.sections.forEach(function (s) {
       var list = all.filter(function (a) { return a.section === s.slug; }), latest = list[0];
@@ -531,7 +538,7 @@
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.4' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.5' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
