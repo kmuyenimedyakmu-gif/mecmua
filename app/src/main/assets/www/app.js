@@ -353,7 +353,7 @@
           return '<a class="mc-line" href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '"><b>' + esc(author(a.author).name) + '</b>' + esc(a.title) + '</a>';
         }).join('') + '</div>';
     }
-    h += '</section>';
+    h += '</section>' + radioCard();
     // 2) içindekiler: sayfa numaralı, görselsiz dergi fihristi
     var contents = (iss.contents && iss.contents.length) ? iss.contents :
       [iss.lead].concat(iss.items || [], iss.cartoon ? [iss.cartoon] : [], iss.more || []).map(function (id, k) { return [String(4 + k * 6).padStart(2, '0'), id]; });
@@ -1055,8 +1055,6 @@
     $all('#prose').forEach(function (el) { if (p === 'yazi' || r[1] === 'onizle') addEndmark(el); });
     if (after) after();
     window.scrollTo(0, y);
-    document.body.classList.toggle('has-nav', !!app.querySelector('.nav'));
-    document.body.classList.toggle('no-radio', p === 'giris' || p === 'hosgeldin' || (p === 'yaz' && r[1] === 'duzenle'));
   }
   function bindProgress() {
     var bar = $('#progress'); if (!bar) return;
@@ -1178,6 +1176,7 @@
       else if (navigator.share) navigator.share({ title: a.title, text: (a.dek || a.title), url: link }).catch(function () {});
       else { try { navigator.clipboard.writeText(link); toast('Yazının bağlantısı kopyalandı.'); } catch (e) { toast(link); } }
     },
+    radio: function () { radioToggle(); },
     shareSite: function () {
       if (window.AndroidMecmua) window.AndroidMecmua.share('Mecmua', 'Mecmua — Yeni Medya ve İletişim öğrencilerinin haftalık dergisi\n' + WEB);
       else if (navigator.share) navigator.share({ title: 'Mecmua', url: WEB }).catch(function () {});
@@ -1379,14 +1378,24 @@
 
   // ------------------------------------------------------------------ Yeni Medya FM: canlı yayın düğmesi
   var RADIO_URL = CFG.radio || 'https://stream.zeno.fm/fehl0wb907xuv';
-  var RD = { audio: null, state: 'off', btn: null };
-  var RADIO_IC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l9-5"/><circle cx="15.5" cy="14" r="3"/><path d="M6.5 12h3M6.5 15h3"/></svg>';
+  var RD = { audio: null, state: 'off' };
+  var RK_PLAY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
+  var RK_PAUSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>';
+  function radioLabel(st) { return st === 'on' ? 'Yayında · durdurmak için dokun' : st === 'loading' ? 'Bağlanıyor…' : 'Canlı yayını dinle'; }
+  function radioCard() {
+    var st = RD.state;
+    return '<div class="pad"><button type="button" class="radyo-kart mt24" data-act="radio" data-state="' + st + '" aria-pressed="' + (st !== 'off') + '">' +
+      '<span class="rk-play">' + (st === 'off' ? RK_PLAY : RK_PAUSE) + '</span>' +
+      '<span class="rk-txt"><span class="rk-ad">Yeni Medya FM</span><span class="rk-alt">' + radioLabel(st) + '</span></span>' +
+      '<span class="rk-canli"><i></i>Canlı</span></button></div>';
+  }
   function radioSet(st) {
-    RD.state = st; var b = RD.btn; if (!b) return;
-    b.setAttribute('data-state', st);
-    b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
-    b.querySelector('small').textContent = st === 'on' ? 'Yayında · durdur' : st === 'loading' ? 'Bağlanıyor…' : 'Canlı dinle';
-    document.body.classList.toggle('radio-on', st !== 'off');
+    RD.state = st;
+    $all('.radyo-kart').forEach(function (b) {
+      b.setAttribute('data-state', st); b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
+      b.querySelector('.rk-play').innerHTML = st === 'off' ? RK_PLAY : RK_PAUSE;
+      b.querySelector('.rk-alt').textContent = radioLabel(st);
+    });
   }
   function radioStop() { if (RD.audio) { RD.audio.pause(); RD.audio.removeAttribute('src'); RD.audio.load(); } radioSet('off'); }
   function radioToggle() {
@@ -1409,14 +1418,6 @@
       } catch (e) {}
     }
   }
-  (function radioInit() {
-    var b = document.createElement('button');
-    b.className = 'radyo'; b.type = 'button'; b.setAttribute('aria-label', 'Yeni Medya FM canlı yayınını dinle');
-    b.innerHTML = '<span class="r-ic">' + RADIO_IC + '<i class="r-eq"><b></b><b></b><b></b></i></span><span class="r-txt"><strong>Yeni Medya FM</strong><small>Canlı dinle</small></span>';
-    b.addEventListener('click', radioToggle);
-    document.body.appendChild(b); RD.btn = b; radioSet('off');
-  })();
-
   // ------------------------------------------------------------------ açılış
   render(false);
   loadProfile().then(function () { render(false); }).catch(function () { ME.ready = true; render(false); });
