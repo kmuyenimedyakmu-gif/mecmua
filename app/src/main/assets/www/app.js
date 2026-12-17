@@ -335,63 +335,244 @@
       '<button class="btn outline block" data-act="toLogin">Yazar girişi (üniversite e-postası)</button></div></div>';
   }
 
+  // ------------------------------------------------------------------ paralaks kapak
+  // Kapak katmanları (gökyüzü, tepeler, açık dergi) derginin sabit kimliği; içerik o haftanın sayısından gelir.
+  function pxSec(a) { return sec(a.section); }
+  function pxImg(a) { return (a && a.img) || (a ? pxSec(a).img : ''); }
+  function pxLive(cls, label) {
+    return '<button type="button" class="' + cls + ' px-fm" data-act="radio" aria-pressed="' + (RD.state !== 'off') + '">' +
+      (cls === 'px-live' ? '<b></b>' : '') + '<span class="fml">' + esc(pxFmLabel(cls, RD.state)) + '</span></button>';
+  }
+  function pxFmLabel(cls, st) {
+    var t = st === 'on' ? 'Duraklat' : st === 'loading' ? 'Bağlanıyor…' : (cls === 'px-live' ? 'Dinle' : 'Canlı yayını dinle');
+    return cls === 'px-live' ? 'Yeni Medya FM · ' + t : t;
+  }
   function vCover() {
     var iss = currentIssue(); if (!iss) return notFound();
     var lead = art(iss.lead);
-    var others = (iss.items || []).map(art).filter(function (a) { return a && !a.cartoon; });
-    // 1) dergi kapağı: tam ekran görsel, üstte logo, altta kapak satırları
-    var h = '<div class="screen has-nav"><section class="mag-cover">' +
-      '<img class="mc-img" src="' + esc(iss.cover) + '" alt="">' +
-      '<div class="mc-top"><div class="mc-meta"><span>Sayı ' + iss.no + '</span><span>' + esc(iss.date) + '</span></div>' +
-      '<div class="masthead">Mecmua</div><div class="mc-sub">Yeni Medya’nın haftalık dergisi</div></div>' +
-      '<a class="icon-btn mc-search" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>';
-    if (lead) {
-      h += '<div class="mc-lines"><a class="mc-lead" href="#/yazi/' + lead.id + '" data-go="/yazi/' + lead.id + '">' +
-        '<div class="mc-kicker">' + esc(sec(lead.section).label) + '</div><div class="mc-title">' + esc(lead.title) + '</div>' +
-        '<div class="mc-by">' + esc(author(lead.author).name) + '</div></a>' +
-        others.slice(0, 2).map(function (a) {
-          return '<a class="mc-line" href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '"><b>' + esc(author(a.author).name) + '</b>' + esc(a.title) + '</a>';
-        }).join('') + '</div>';
-    }
-    h += '</section>' + radioCard();
-    // 2) içindekiler: sayfa numaralı, görselsiz dergi fihristi
     var contents = (iss.contents && iss.contents.length) ? iss.contents :
       [iss.lead].concat(iss.items || [], iss.cartoon ? [iss.cartoon] : [], iss.more || []).map(function (id, k) { return [String(4 + k * 6).padStart(2, '0'), id]; });
-    h += '<div class="pad"><div class="row between mt24" style="align-items:baseline"><h2 class="h24">İçindekiler</h2>' +
-      '<a class="link" href="#/sayi/' + iss.no + '" data-go="/sayi/' + iss.no + '">Sayı ' + iss.no + '</a></div><ol class="toc mt8">' +
-      contents.map(function (c) {
-        var a = art(c[1]); if (!a) return '';
-        return '<li><a href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '"><span class="toc-page">' + esc(c[0]) + '</span><span class="toc-body">' +
-          '<span class="toc-sec">' + (a.id === iss.lead ? 'Kapak konusu · ' : '') + esc(sec(a.section).name) + '</span>' +
-          '<span class="toc-title">' + esc(a.title) + '</span><span class="toc-by">' + (a.cartoon ? 'Çizen: ' : '') + esc(author(a.author).name) + '</span></span></a></li>';
-      }).join('') + '</ol>';
-    var cols = (C.columnists || []).filter(function (id) { return C.authors[id]; });
-    if (cols.length) {
-      h += '<hr class="rule mt16"><h2 class="h24 mt24">Köşe Yazarları</h2><div class="col-row mt16">' + cols.map(function (id) {
-        var a = author(id);
-        return '<a href="#/yazar/' + id + '" data-go="/yazar/' + id + '">' + avatar(id, 56) +
-          '<span style="font-weight:500;font-family:var(--serif);font-size:15px">' + esc(a.name) + '</span><span class="meta">' + esc(a.column || '') + '</span></a>';
-      }).join('') + '</div>';
+    var list = contents.map(function (c) { return art(c[1]); }).filter(Boolean);
+    var of = function (slug) { return list.filter(function (a) { return a.section === slug && !a.cartoon; }); };
+    var news = of('haber'), kose = of('kose'), rop = of('roportaj')[0], kitap = of('kitap')[0];
+    var link = function (a) { return 'href="#/yazi/' + a.id + '" data-go="/yazi/' + a.id + '"'; };
+
+    var h = '<div class="px" id="px">';
+    // üst çubuk
+    h += '<header class="px-hd" id="pxhd"><div class="bar"><a class="logo" href="#/" data-act="pxTop">Mecmua</a>' +
+      '<nav aria-label="Bu sayı"><a href="#pxidx" data-act="pxTo" data-id="pxidx">Bu sayıda</a>' +
+      (news.length ? '<a href="#pxhaber" data-act="pxTo" data-id="pxhaber">Haberler</a>' : '') +
+      (kose.length ? '<a href="#pxkose" data-act="pxTo" data-id="pxkose">Köşe yazıları</a>' : '') +
+      (rop ? '<a href="#pxrop" data-act="pxTo" data-id="pxrop">Röportaj</a>' : '') +
+      (kitap ? '<a href="#pxkitap" data-act="pxTo" data-id="pxkitap">Kitap</a>' : '') + '</nav>' +
+      '<a class="icon-btn" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>' + pxLive('px-live') + '</div></header>';
+    // kapak
+    h += '<section class="px-hero" id="pxhero" aria-label="Kapak, Sayı ' + iss.no + '">' +
+      '<div class="ly l-sky"><div class="in"><img src="img/px/sky.webp" alt=""></div></div>' +
+      '<div class="ly l-hills"><div class="in"><img src="img/px/hills.webp" alt=""></div></div>' +
+      '<div class="ly l-book"><div class="in"><img src="img/px/book.webp" alt="Açık bir derginin sayfaları kuşlara dönüşüp ay ışığında tepedeki radyo kulesine doğru uçuyor"></div></div>' +
+      '<div class="h-title"><h1>Mecmua</h1><div class="h-meta"><span><b>Sayı ' + iss.no + '</b> · ' + esc(iss.date) + '</span>' +
+      '<span>' + esc(iss.title || 'Yeni Medya öğrencilerinin haftalık dergisi') + '</span></div></div>' +
+      '<div class="cue"><span>Sayfayı çevirin</span><i></i></div><div class="h-iris"></div></section>';
+    // bu sayıda
+    h += '<section class="band" id="pxidx" style="padding-top:clamp(40px,5vw,72px)"><div class="wrap"><div class="idx-top">' +
+      '<h2 class="rv"><span>Bu <em>sayıda</em></span></h2>' +
+      (lead ? '<p class="lead">' + esc(lead.title) + (lead.dek ? '. ' + esc(lead.dek) : '') + '</p>' : '') + '</div><ul class="idx">' +
+      list.map(function (a) {
+        return '<li><a ' + link(a) + ' data-pic="' + esc(pxImg(a)) + '"><span class="s">' + (a.id === iss.lead ? 'Kapak konusu' : esc(pxSec(a).name)) + '</span>' +
+          '<span class="t">' + esc(a.title) + '</span><span class="a">' + (a.cartoon ? 'Çizen: ' : '') + esc(author(a.author).name) + '</span></a></li>';
+      }).join('') + '</ul>' +
+      '<p class="small" style="margin-top:16px"><a href="#/sayi/' + iss.no + '" data-go="/sayi/' + iss.no + '">Sayı ' + iss.no + ' içindekiler</a></p></div></section>' +
+      '<div class="px-peek" id="pxpeek" aria-hidden="true"><img alt="" id="pxpeekimg"></div>';
+    // Yeni Medya FM
+    var mqTxt = '<span>Yeni Medya FM<i>●</i>Online Radyo<i>●</i>Okurken dinleyin<i>●</i></span>';
+    h += '<section class="px-radio" aria-label="Yeni Medya FM"><div class="mq" aria-hidden="true"><div id="pxmq">' + mqTxt + mqTxt + '</div></div>' +
+      '<div class="rrow"><div class="eq" aria-hidden="true">' +
+      Array.apply(null, Array(14)).map(function (_, i) { return '<i style="height:' + (16 + ((i * 37) % 24)) + 'px;animation-delay:' + (-(i * .13)).toFixed(2) + 's"></i>'; }).join('') +
+      '</div><p>Bilinmeyen güzel şarkılar, tür tür jenerikler ve hafta sonları Kültür Sanat Konuşmaları. Mecmua’yı okurken arka planda açık kalsın.</p>' +
+      pxLive('go') + '</div></section>';
+    // haberler
+    if (news.length) {
+      h += '<section class="band" id="pxhaber"><div class="wrap"><div class="head"><h2 class="rv"><span>Haberler</span></h2><span>Kampüsten ve bölümden</span></div>' +
+        '<div class="news">' + news.slice(0, 3).map(function (a) {
+          return '<a class="card" ' + link(a) + '><div class="pic"><img src="' + esc(pxImg(a)) + '" alt="" loading="lazy"></div>' +
+            '<h3>' + esc(a.title) + '</h3><p>' + esc(a.dek || '') + '</p><span class="by">' + esc(author(a.author).name) + ' · ' + a.mins + ' dk</span></a>';
+        }).join('') + '</div></div></section>';
     }
-    var c = art(iss.cartoon);
-    if (c) {
-      h += '<hr class="rule mt24"><h2 class="h24 mt24">Haftanın Karikatürü</h2><a href="#/yazi/' + c.id + '" data-go="/yazi/' + c.id + '" style="display:block" class="mt16">' +
-        (c.img ? '<img class="wide-img" src="' + esc(c.img) + '" alt="">' : '') +
-        '<p class="dek sm mt12" style="color:var(--ink)">' + esc(c.imgCap || ('“' + c.title + '”')) + '</p><div class="caption">Çizim: ' + esc(author(c.author).name) + '</div></a>';
+    // köşe yazıları
+    if (kose.length) {
+      h += '<section class="px-kose" id="pxkose" aria-label="Köşe yazıları"><div class="ktrack" id="pxtrack">' +
+        '<div class="kp intro"><h2 class="rv"><span>Köşe yazıları</span></h2><p>Her hafta birkaç kalem. Gündelik hayata kısa, keskin, kişisel bakışlar.</p></div>' +
+        kose.map(function (a) {
+          var au = author(a.author);
+          return '<div class="kp"><div class="who">' + avatar(a.author) + '<div>' + esc(au.name) + '<span>' + esc(au.column || pxSec(a).name) + '</span></div></div>' +
+            '<div><h3>' + esc(a.title) + '</h3><p>' + esc(a.dek || '') + '</p><a class="ol" ' + link(a) + '>Yazıyı oku</a></div></div>';
+        }).join('') + '</div></section>';
     }
-    var kitap = (iss.contents || []).map(function (x) { return art(x[1]); }).filter(function (x) { return x && x.section === 'kitap'; })[0];
+    // röportaj
+    if (rop) {
+      var heads = [], body = rop.body || [];
+      if (!(rop.html && rop.html !== '')) {
+        body.forEach(function (b, k) {
+          if (b.indexOf('## ') === 0) { var nx = body.slice(k + 1).filter(function (x) { return !/^(## |> |!img\|)/.test(x); })[0] || ''; heads.push([b.slice(3), nx]); }
+        });
+      } else {
+        var tmp = document.createElement('div'); tmp.innerHTML = sanitize(rop.html);
+        $all('h3', tmp).forEach(function (el) { var n = el.nextElementSibling; heads.push([el.textContent, n && n.tagName === 'P' ? n.textContent : '']); });
+      }
+      var clip = function (t) { t = String(t || ''); return t.length > 180 ? t.slice(0, 177).replace(/\s+\S*$/, '') + '…' : t; };
+      var ri = pxImg(rop);
+      h += '<section class="band" id="pxrop"><div class="wrap rop-grid"><div><div class="stick"><div class="stack">' +
+        '<img class="bw" src="' + esc(ri) + '" alt=""><img class="col" id="pxcol" src="' + esc(ri) + '" alt="' + esc(rop.imgCap || '') + '"></div></div></div>' +
+        '<div class="facets"><p class="eyebrow">Röportaj · ' + esc(author(rop.author).name) + '</p><h2 class="rv"><span>' + esc(rop.title) + '</span></h2>' +
+        '<p class="lead">' + esc(rop.dek || '') + '</p>' +
+        heads.slice(0, 4).map(function (x) { return '<div class="fc"><h3>' + esc(x[0]) + '</h3><p>' + esc(clip(x[1])) + '</p></div>'; }).join('') +
+        '<div class="fc"><a class="pbtn" ' + link(rop) + '>Söyleşiyi oku</a></div></div></div></section>';
+    }
+    // kitap
     if (kitap) {
-      h += '<hr class="rule mt24"><h2 class="h24 mt24">Haftanın Kitabı</h2><a class="kitap-kart mt16" href="#/yazi/' + kitap.id + '" data-go="/yazi/' + kitap.id + '">' +
-        (kitap.img ? '<img class="kk-img" src="' + esc(kitap.img) + '" alt="">' : '') +
-        '<span class="kk-txt"><span class="kk-ad">' + esc(kitap.title) + '</span><span class="kk-dek">' + esc(kitap.dek || '') + '</span>' +
-        '<span class="meta">' + esc(author(kitap.author).name) + ' · ' + kitap.mins + ' dk</span></span></a>';
+      h += '<section class="band px-kitap" id="pxkitap"><div class="wrap grid"><div class="mpic"><img id="pxmimg" src="' + esc(pxImg(kitap)) + '" alt="' + esc(kitap.imgCap || '') + '"></div>' +
+        '<div><p class="eyebrow">Kitap · her sayının son sayfası</p><h2 class="rv"><span>' + esc(kitap.title) + '</span></h2>' +
+        (kitap.dek ? '<p class="bk">' + esc(kitap.dek) + '</p>' : '') +
+        '<p>' + esc(author(kitap.author).name) + ' · ' + kitap.mins + ' dk okuma</p><a class="pbtn" ' + link(kitap) + '>Değerlendirmeyi oku</a></div></div></section>';
     }
-    if (iss.brief && iss.brief.length) {
-      h += '<hr class="rule mt24"><h2 class="h24 mt24">Kampüsten Kısa Kısa</h2><div class="gap16 mt16">' + iss.brief.map(function (b) {
-        return '<div><div class="h18" style="font-size:16px">' + esc(b[0]) + '</div><p class="ui14 muted" style="margin:2px 0 0">' + esc(b[1]) + '</p></div>';
-      }).join('') + '</div>';
+    // karikatür ve kısa kısa
+    var c = art(iss.cartoon), br = iss.brief || [];
+    if (c || br.length) {
+      h += '<section class="band" style="padding-bottom:0"><div class="wrap duo">' +
+        (c ? '<div><h2 class="rv"><span>Haftanın karikatürü</span></h2><a ' + link(c) + '>' + (c.img ? '<img src="' + esc(c.img) + '" alt="" loading="lazy">' : '') +
+          '<p class="cap">' + esc(c.imgCap || c.title) + '</p><span class="by">Çizim: ' + esc(author(c.author).name) + '</span></a></div>' : '<div></div>') +
+        (br.length ? '<div><h2 class="rv"><span>Kampüsten kısa kısa</span></h2><div class="brief">' + br.map(function (b) {
+          return '<div><b>' + esc(b[0]) + '</b><span>' + esc(b[1]) + '</span></div>'; }).join('') + '</div></div>' : '') + '</div></section>';
     }
-    return h + '</div></div>' + nav('kapak');
+    // önceki sayılar
+    var past = issues().slice(1);
+    if (past.length) {
+      h += '<section class="band" id="pxsayilar"><div class="wrap"><div class="head"><h2 class="rv"><span>Önceki sayılar</span></h2>' +
+        '<div class="anav"><button data-act="pxArch" data-id="-1" aria-label="Önceki">←</button><button data-act="pxArch" data-id="1" aria-label="Sonraki">→</button></div></div>' +
+        '<div class="arch" id="pxarch">' + past.map(function (i) {
+          return '<a class="iss" href="#/sayi/' + i.no + '" data-go="/sayi/' + i.no + '"><div class="cv" style="background-image:url(\'' + esc(i.cover) + '\')"><b>Mecmua</b><span>Sayı ' + i.no + ' · ' + esc(i.date) + '</span></div><p>' + esc(i.title) + '</p></a>';
+        }).join('') + '</div><p class="small" style="margin-top:14px"><a href="#/arsiv" data-go="/arsiv">Bütün arşiv</a></p></div></section>';
+    }
+    // alt bilgi
+    h += '<footer class="px-foot"><div class="fgrid"><p>Karamanoğlu Mehmetbey Üniversitesi Yeni Medya ve İletişim Bölümü öğrencilerinin haftalık dergisi. Haber, köşe yazısı, söyleşi ve kitap. Yazarlar editör onayıyla katılır.</p>' +
+      '<div><h3>Dergi</h3><ul><li><a href="#/bolumler" data-go="/bolumler">Bölümler</a></li><li><a href="#/arsiv" data-go="/arsiv">Arşiv</a></li><li><a href="#/ara" data-go="/ara">Arama</a></li></ul></div>' +
+      '<div><h3>Dinle ve yaz</h3><ul><li><a href="#pxhero" data-act="radio">Yeni Medya FM</a></li><li><a href="#/yaz" data-go="/yaz">Yazar olmak</a></li><li><a href="#/profil" data-go="/profil">Profil</a></li></ul></div></div>' +
+      '<div class="big" id="pxbig">Mecmua<em>.</em></div></footer>';
+    return h + '</div>' + nav('kapak');
+  }
+
+  // ------------------------------------------------------------------ paralaks hareketleri
+  var PX = { ctx: null, ac: null, intro: false };
+  function pxCleanup() {
+    if (PX.ctx) { try { PX.ctx.revert(); } catch (e) {} PX.ctx = null; }
+    if (PX.ac) { PX.ac.abort(); PX.ac = null; }
+  }
+  function pxMotionOk() {
+    return window.gsap && window.ScrollTrigger && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+  function pxSolid() {
+    var hd = $('#pxhd'), hero = $('#pxhero'); if (!hd || !hero) return;
+    var lim = pxMotionOk() ? window.innerHeight * 1.05 : hero.offsetHeight - 80;
+    hd.classList.toggle('solid', window.scrollY > lim);
+  }
+  function bindCover(fromNav) {
+    PX.ac = window.AbortController ? new AbortController() : null;
+    var opt = PX.ac ? { passive: true, signal: PX.ac.signal } : { passive: true };
+    window.addEventListener('scroll', pxSolid, opt); pxSolid();
+    if (!pxMotionOk()) return;
+    var G = window.gsap, ST = window.ScrollTrigger;
+    G.registerPlugin(ST);
+    ST.config({ ignoreMobileResize: true });
+    var hover = window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
+    PX.ctx = G.context(function () {
+      if (!PX.intro && fromNav !== 'skip') {
+        PX.intro = true;
+        G.timeline()
+          .from('.l-sky .in', { scale: 1.25, duration: 2.2, ease: 'power3.out' })
+          .from('.l-hills .in', { yPercent: 30, duration: 1.8, ease: 'power3.out' }, '<.1')
+          .from('.l-book .in', { yPercent: 40, duration: 1.8, ease: 'power3.out' }, '<.1')
+          .from('.h-title h1', { yPercent: 60, opacity: 0, duration: 1.4, ease: 'power3.out' }, '<.2')
+          .from('.h-meta', { opacity: 0, y: 20, duration: 1 }, '<.4');
+      }
+      // kapak: derinlik ve sayfaya açılan iris
+      G.timeline({ scrollTrigger: { trigger: '#pxhero', start: 'top top', end: '+=140%', scrub: .6, pin: true } })
+        .to('.l-sky', { yPercent: 10, scale: 1.06, ease: 'none' }, 0)
+        .to('.l-hills', { yPercent: -12, ease: 'none' }, 0)
+        .to('.l-book', { yPercent: -26, scale: 1.3, ease: 'none' }, 0)
+        .to('.h-title', { yPercent: -70, opacity: 0, ease: 'none' }, 0)
+        .to('.cue', { opacity: 0, ease: 'none' }, 0)
+        .fromTo('.h-iris', { clipPath: 'ellipse(140% 0% at 50% 100%)' }, { clipPath: 'ellipse(140% 160% at 50% 100%)', ease: 'power2.in', duration: .5 }, .5);
+      if (hover) {
+        var L = [['.l-sky .in', 10], ['.l-hills .in', 22], ['.l-book .in', 40]].map(function (x) {
+          var el = $(x[0]); return [G.quickTo(el, 'x', { duration: 1, ease: 'power3' }), G.quickTo(el, 'y', { duration: 1, ease: 'power3' }), x[1]];
+        });
+        $('#pxhero').addEventListener('pointermove', function (e) {
+          var nx = e.clientX / innerWidth - .5, ny = e.clientY / innerHeight - .5;
+          L.forEach(function (l) { l[0](-nx * l[2]); l[1](-ny * l[2] * .6); });
+        }, PX.ac ? { signal: PX.ac.signal } : undefined);
+      }
+      // başlıklar maskeden yükselir
+      G.utils.toArray('.px .rv > span').forEach(function (s) {
+        G.from(s, { yPercent: 115, duration: 1.2, ease: 'power4.out', scrollTrigger: { trigger: s.parentNode, start: 'top 88%' } });
+      });
+      if ($('.px .idx-top .lead')) G.from('.px .idx-top .lead', { y: 30, opacity: 0, duration: 1, scrollTrigger: { trigger: '.px .idx-top .lead', start: 'top 88%' } });
+      G.from('.px .idx li', { y: 50, opacity: 0, duration: .9, stagger: .07, ease: 'power3.out', scrollTrigger: { trigger: '.px .idx', start: 'top 85%' } });
+      // fihristte görsel önizleme
+      if (hover) {
+        var pk = $('#pxpeek'), pi = $('#pxpeekimg');
+        var px = G.quickTo(pk, 'x', { duration: .6, ease: 'power3' }), py = G.quickTo(pk, 'y', { duration: .6, ease: 'power3' });
+        G.set(pk, { xPercent: -50, yPercent: -110 });
+        $all('.px .idx a').forEach(function (b) {
+          b.addEventListener('pointerenter', function () { if (!b.getAttribute('data-pic')) return; pi.src = b.getAttribute('data-pic'); G.to(pk, { autoAlpha: 1, scale: 1, rotate: -2, duration: .45, ease: 'power3.out' }); });
+          b.addEventListener('pointerleave', function () { G.to(pk, { autoAlpha: 0, scale: .85, rotate: 0, duration: .35 }); });
+        });
+        $('.px .idx').addEventListener('pointermove', function (e) { px(e.clientX); py(e.clientY); });
+        window.addEventListener('scroll', function () { G.to(pk, { autoAlpha: 0, scale: .85, duration: .25, overwrite: 'auto' }); }, opt);
+      }
+      // radyo bandı kaydırma hızına tepki verir
+      var mq = G.to('#pxmq', { xPercent: -50, repeat: -1, duration: 26, ease: 'none' });
+      ST.create({ onUpdate: function (s) {
+        var v = Math.min(Math.abs(s.getVelocity()) / 250, 7);
+        G.to(mq, { timeScale: (s.direction < 0 ? -1 : 1) * (1 + v), duration: .2, overwrite: true });
+        G.to(mq, { timeScale: 1, duration: 1.2, delay: .25 });
+      } });
+      // haberler: perde ve yavaş yakınlaşma
+      G.utils.toArray('.px .card .pic').forEach(function (p) {
+        G.fromTo(p, { clipPath: 'inset(100% 0 0 0)' }, { clipPath: 'inset(0% 0 0 0)', duration: 1.3, ease: 'power4.inOut', scrollTrigger: { trigger: p, start: 'top 85%' } });
+        G.fromTo(p.querySelector('img'), { scale: 1.3, yPercent: -4 }, { scale: 1.04, yPercent: 4, ease: 'none', scrollTrigger: { trigger: p, start: 'top bottom', end: 'bottom top', scrub: true } });
+      });
+      if ($('.px .news')) G.from('.px .card h3, .px .card p, .px .card .by', { y: 30, opacity: 0, stagger: .05, duration: .9, ease: 'power3.out', scrollTrigger: { trigger: '.px .news', start: 'top 70%' } });
+      // köşe yazıları: geniş ekranda yana akan film şeridi
+      var tr = $('#pxtrack');
+      if (tr && window.innerWidth >= 900) {
+        var dist = function () { return tr.scrollWidth - window.innerWidth; };
+        G.to(tr, { x: function () { return -dist(); }, ease: 'none', scrollTrigger: { trigger: '#pxkose', start: 'top top', end: function () { return '+=' + dist(); }, pin: true, scrub: .8, invalidateOnRefresh: true } });
+      }
+      // röportaj: okudukça siyah beyaz görsele renk yayılır
+      if ($('#pxcol')) {
+        G.to('#pxcol', { clipPath: 'inset(0% 0 0 0)', ease: 'none', scrollTrigger: { trigger: '.px .facets', start: 'top 60%', end: 'bottom 80%', scrub: true } });
+        G.utils.toArray('.px .fc').forEach(function (f) { G.from(f.children, { y: 40, opacity: 0, stagger: .08, duration: 1, ease: 'power3.out', scrollTrigger: { trigger: f, start: 'top 85%' } }); });
+      }
+      // kitap: görsel sayfaya karşı kayar
+      if ($('#pxmimg')) {
+        G.fromTo('#pxmimg', { yPercent: -12 }, { yPercent: 0, ease: 'none', scrollTrigger: { trigger: '#pxkitap', start: 'top bottom', end: 'bottom top', scrub: true } });
+        G.from('#pxkitap .mpic', { clipPath: 'inset(0 0 0 100%)', duration: 1.4, ease: 'power4.inOut', scrollTrigger: { trigger: '#pxkitap', start: 'top 70%' } });
+      }
+      if ($('#pxarch')) G.from('.px .iss', { y: 60, opacity: 0, stagger: .06, duration: .9, ease: 'power3.out', scrollTrigger: { trigger: '#pxarch', start: 'top 85%' } });
+      G.fromTo('#pxbig', { xPercent: 12 }, { xPercent: -6, ease: 'none', scrollTrigger: { trigger: '.px-foot', start: 'top bottom', end: 'bottom bottom', scrub: true } });
+    }, $('#px'));
+    // görseller yüklendikçe ölçüleri tazele
+    var t; var refresh = function () { clearTimeout(t); t = setTimeout(function () { if (PX.ctx) ST.refresh(); }, 120); };
+    $all('#px img').forEach(function (im) { if (!im.complete) im.addEventListener('load', refresh, PX.ac ? { once: true, signal: PX.ac.signal } : { once: true }); });
+  }
+  function bindArticleMotion(fromNav) {
+    if (!fromNav || !pxMotionOk()) return;
+    var G = window.gsap;
+    PX.ctx = G.context(function () {
+      if ($('.px-art .rhero img')) G.from('.px-art .rhero img', { scale: 1.2, duration: 1.6, ease: 'power3.out' });
+      G.from('.px-art .rbody > *', { y: 36, opacity: 0, stagger: .06, duration: .9, delay: .1, ease: 'power3.out', clearProps: 'all' });
+    }, $('.px-art'));
   }
 
   function vArticle(id) {
@@ -401,11 +582,25 @@
     var right = '<button class="act' + (saved ? ' on' : '') + '" data-act="save" data-id="' + id + '">' + (saved ? I.kaydetDolu : I.kaydet) + '<span>' + (saved ? 'Kaydedildi' : 'Kaydet') + '</span></button>' +
       '<button class="act" data-act="share" data-id="' + id + '">' + I.paylas + '<span>Paylaş</span></button>' +
       '<button class="act" data-act="textsize" style="font-family:var(--serif);font-size:16px">Aa</button>';
-    var h = topbar('', { back: '/', right: right, progress: true }) + articleBody(a, {});
-    var iss = issueByNo(a.issue);
+    var s = sec(a.section), au = C.authors[a.author], iss = issueByNo(a.issue);
+    var h = topbar('', { back: '/', right: right, progress: true }) + '<article>';
+    if (a.img) {
+      h += '<figure class="rhero' + (a.cartoon ? ' cart' : '') + '" style="margin:0"><img src="' + esc(a.img) + '" alt="' + esc(a.imgCap || '') + '"></figure>' +
+        (a.imgCap || a.credit ? '<p class="pcap">' + esc(a.imgCap || '') + (a.imgCap && a.credit ? ' · ' : '') + esc(a.credit || '') + '</p>' : '');
+    } else h += '<div class="rhero type" aria-hidden="true">' + esc(s.name) + '</div>';
+    h += '<div class="rbody"><p class="eyebrow">' + esc(s.name) + (iss ? ' · Sayı ' + iss.no : '') + '</p>' +
+      '<h1>' + esc(a.title || 'Başlıksız yazı') + '</h1>' + (a.cartoon || !a.dek ? '' : '<p class="pdek" id="dek">' + esc(a.dek) + '</p>') +
+      '<div class="pby">' + avatar(a.author, 44) + '<div><b>' + (a.cartoon ? 'Çizen: ' : '') + esc(author(a.author).name) + '</b>' + esc(a.date) + (a.cartoon ? '' : ' · ' + a.mins + ' dk okuma') + '</div></div>' +
+      (a.cartoon ? '' : '<div class="prose" id="prose">' + articleHtml(a) + '</div>');
+    if (au) {
+      h += '<div class="ab row mt24" style="align-items:flex-start">' + avatar(a.author, 48) +
+        '<div class="grow gap4"><div class="h18">' + esc(au.name) + '</div><p class="ui14 muted" style="margin:0">' + esc(au.short || '') + '</p>' +
+        '<a class="link" href="#/yazar/' + a.author + '" data-go="/yazar/' + a.author + '">Yazarın diğer yazıları</a></div></div>';
+    }
+    h += '</div></article>';
     var more = iss ? (iss.contents || []).map(function (c) { return art(c[1]); }).filter(function (x) { return x && x.id !== id && !x.cartoon; }).slice(0, 3) : [];
     if (more.length) h += '<div class="pad"><hr class="rule mt8"><h2 class="h24 mt24">Bu sayıdan</h2><div class="list mt8">' + more.map(function (x) { return articleRow(x); }).join('') + '</div></div>';
-    return '<div class="screen">' + h + '</div>';
+    return '<div class="screen px-art">' + h + '</div>';
   }
   function articleBody(a, o) {
     var s = sec(a.section), au = C.authors[a.author];
@@ -1032,10 +1227,10 @@
     }
     closeSheet();
     var h = '', after = null;
-    if (p === '') h = vCover();
+    if (p === '') { h = vCover(); after = function () { bindCover(fromNav); }; }
     else if (p === 'hosgeldin') h = vWelcome();
     else if (p === 'giris') h = vLogin();
-    else if (p === 'yazi') { h = vArticle(r[1]); after = bindProgress; }
+    else if (p === 'yazi') { h = vArticle(r[1]); after = function () { bindProgress(); bindArticleMotion(fromNav); }; }
     else if (p === 'bolumler') h = vSections();
     else if (p === 'bolum') h = vSection(r[1]);
     else if (p === 'yazar') h = vAuthor(r[1]);
@@ -1055,13 +1250,19 @@
     if (!h) return;
     // düzenleyici açıkken arka planda yeniden çizme (yazılanı kaybetmemek için)
     if (!fromNav && p === 'yaz' && r[1] === 'duzenle' && $('#ed') && $('#ed').getAttribute('data-for') === r[2]) return;
+    // kapak aynıysa yeniden çizme (açılış hareketi yarıda kesilmesin, kaydırma yeri korunsun)
+    if (p === '' && !fromNav && PX.html === h && $('#px')) return;
+    PX.html = p === '' ? h : null;
     var y = fromNav ? 0 : (scrollMemo[location.hash] || window.scrollY);
+    pxCleanup();
+    document.documentElement.classList.toggle('px-wide', p === '');
     app.innerHTML = h;
     var ed = $('#ed'); if (ed) ed.setAttribute('data-for', r[2]);
     if (fromNav) { app.classList.remove('view-enter'); void app.offsetWidth; app.classList.add('view-enter'); }
     $all('#prose').forEach(function (el) { if (p === 'yazi' || r[1] === 'onizle') addEndmark(el); });
     if (after) after();
     window.scrollTo(0, y);
+    if (p === '' && window.ScrollTrigger && PX.ctx) window.ScrollTrigger.update();
   }
   function bindProgress() {
     var bar = $('#progress'); if (!bar) return;
@@ -1108,6 +1309,13 @@
 
   var actions = {
     back: function (t) { back(t.getAttribute('data-fb')); },
+    pxTop: function () { window.scrollTo({ top: 0, behavior: 'smooth' }); },
+    pxTo: function (t, id) {
+      var el = document.getElementById(id); if (!el) return;
+      var top = el.getBoundingClientRect().top + window.scrollY - (($('#pxhd') || {}).offsetHeight || 0);
+      window.scrollTo({ top: top, behavior: 'smooth' });
+    },
+    pxArch: function (t, dir) { var a = $('#pxarch'); if (a) a.scrollBy({ left: (+dir) * a.clientWidth * .8, behavior: 'smooth' }); },
     asReader: function () { S.onboarded = true; save(); replace('/'); },
     toLogin: function () { S.onboarded = true; save(); LOGIN.step = 'email'; go('/giris'); },
     sendCode: function (t) {
@@ -1403,6 +1611,11 @@
       b.querySelector('.rk-play').innerHTML = st === 'off' ? RK_PLAY : RK_PAUSE;
       b.querySelector('.rk-alt').textContent = radioLabel(st);
     });
+    $all('.px-fm').forEach(function (b) {
+      b.setAttribute('aria-pressed', st === 'off' ? 'false' : 'true');
+      b.querySelector('.fml').textContent = pxFmLabel(b.classList.contains('px-live') ? 'px-live' : 'go', st);
+    });
+    document.body.classList.toggle('air', st !== 'off');
   }
   function radioStop() { if (RD.audio) { RD.audio.pause(); RD.audio.removeAttribute('src'); RD.audio.load(); } radioSet('off'); }
   function radioToggle() {
