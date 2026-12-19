@@ -3,6 +3,8 @@ name: APK oluştur
 on:
   push:
     branches: [main, master]
+    paths-ignore:
+      - 'site/**'
   workflow_dispatch:
 
 permissions:

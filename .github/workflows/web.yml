@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'app/src/main/assets/www/**'
+      - 'site/**'
       - '.github/workflows/web.yml'
   workflow_dispatch:
 
@@ -26,8 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Uygulamayı ve dergi sitesini birleştir
+        run: |
+          mkdir -p _site
+          cp -r app/src/main/assets/www/. _site/
+          cp -r site/. _site/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: app/src/main/assets/www
+          path: _site
       - id: dagit
         uses: actions/deploy-pages@v4
