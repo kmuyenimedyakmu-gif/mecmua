@@ -1,6 +1,6 @@
 # Mecmua
 
-Yeni Medya ve İletişim öğrencilerinin haftalık dergisi — Android uygulaması (sürüm 0.2).
+Yeni Medya ve İletişim öğrencilerinin haftalık dergisi — Android uygulaması (sürüm 0.6).
 
 - Ekranlar `app/src/main/assets/www` klasöründeki web sayfasıdır (index.html, app.css, app.js).
 - Sunucu: Supabase (proje `hcolarslnwgjnppmhvbt`, Avrupa). Adres ve herkese açık anahtar `config.js` içinde.
