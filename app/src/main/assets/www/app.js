@@ -56,7 +56,7 @@
       });
       var issues = r[1].data.map(function (i) {
         return { no: i.no, date: i.date_label, title: i.title, cover: i.cover, lead: i.lead, items: i.items || [], cartoon: i.cartoon,
-          more: i.more || [], brief: i.brief || [], contents: i.contents || [] };
+          more: i.more || [], brief: i.brief || [], contents: i.contents || [], layers: i.layers || null };
       });
       if (!issues.length) return false;
       var next = { authors: authors, articles: articles, issues: issues, columnists: cols.map(function (c) { return c[1]; }), from: 'sunucu' };
@@ -354,6 +354,24 @@
     14: { cls: 'px-dune', sky: 'img/s14/sky.webp', mid: 'img/s14/dunes.webp', front: 'img/s14/walker.webp',
       alt: 'İki aylı bir çöl göğü altında kum tepesinin sırtında yürüyen pelerinli bir yolcu, arkasında bir deve kervanı ve önünde kumun altında bir şeyin kıpırdadığını gösteren dev halkalar' }
   };
+  // Kapak katmanları önce sunucudaki sayı kaydından (issues.layers) gelir; böylece yeni sayının
+  // kapağı uygulama yeniden kurulmadan görünür. Kayıt yoksa yukarıdaki listeye, o da yoksa sabit kapağa düşer.
+  var PX_SRC = /^(img\/|https:\/\/)/i, PX_VAL = /^[-0-9a-z%.,()\s+*\/]{1,60}$/i;
+  function pxLayers(iss) {
+    var L = iss.layers;
+    if (L && PX_SRC.test(L.sky || '') && PX_SRC.test(L.mid || '') && PX_SRC.test(L.front || '')) return L;
+    return PXL[iss.no] || PXL.std;
+  }
+  function pxBox(w, b) {
+    var o = {};
+    if (w && PX_VAL.test(w)) { o.width = w; o['margin-left'] = 'calc(' + w + ' / -2)'; }
+    if (b && PX_VAL.test(b)) o.bottom = b;
+    return o;
+  }
+  function pxCss(o) {
+    var r = Object.keys(o).filter(function (k) { return o[k] && PX_VAL.test(o[k]); }).map(function (k) { return k + ':' + o[k]; });
+    return r.length ? ' style="' + r.join(';') + '"' : '';
+  }
   function vCover() {
     var iss = currentIssue(); if (!iss) return notFound();
     var lead = art(iss.lead);
@@ -374,11 +392,11 @@
       (kitap ? '<a href="#pxkitap" data-act="pxTo" data-id="pxkitap">Kitap</a>' : '') + '</nav>' +
       '<a class="icon-btn" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>' + pxLive('px-live') + '</div></header>';
     // kapak
-    var LY = PXL[iss.no] || PXL.std;
+    var LY = pxLayers(iss);
     h += '<section class="px-hero' + (LY.cls ? ' ' + LY.cls : '') + '" id="pxhero" aria-label="Kapak, Sayı ' + iss.no + '">' +
-      '<div class="ly l-sky"><div class="in"><img src="' + LY.sky + '" alt=""></div></div>' +
-      '<div class="ly l-hills"><div class="in"><img src="' + LY.mid + '" alt=""></div></div>' +
-      '<div class="ly l-book"><div class="in"><img src="' + LY.front + '" alt="' + esc(LY.alt) + '"></div></div>' +
+      '<div class="ly l-sky"><div class="in"><img src="' + esc(LY.sky) + '" alt=""' + pxCss({ 'object-position': LY.sky_pos }) + '></div></div>' +
+      '<div class="ly l-hills"' + pxCss(pxBox(LY.mid_w, LY.mid_b)) + '><div class="in"><img src="' + esc(LY.mid) + '" alt=""></div></div>' +
+      '<div class="ly l-book"' + pxCss(pxBox(LY.front_w, LY.front_b)) + '><div class="in"><img src="' + esc(LY.front) + '" alt="' + esc(LY.alt || '') + '"></div></div>' +
       '<div class="h-title"><h1>Mecmua</h1><div class="h-meta"><span><b>Sayı ' + iss.no + '</b> · ' + esc(iss.date) + '</span>' +
       '<span>' + esc(iss.title || 'Yeni Medya öğrencilerinin haftalık dergisi') + '</span></div></div>' +
       '<div class="cue"><span>Sayfayı çevirin</span><i></i></div><div class="h-iris"></div></section>';
@@ -741,7 +759,7 @@
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.6' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.7' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
