@@ -43,6 +43,10 @@ body.air .px-live { animation: pxglow 1.6s infinite; }
 .px-hero .l-hills { left: 50%; bottom: -3%; width: max(112vw, 150svh); margin-left: calc(max(112vw, 150svh) / -2); }
 .px-hero .l-book { left: 50%; bottom: -6%; width: min(118vw, 140svh, 1500px); margin-left: calc(min(118vw, 140svh, 1500px) / -2); }
 .px-hero .l-hills img, .px-hero .l-book img { width: 100%; height: auto; }
+/* Sayı 14: Dune kapağı */
+.px-hero.px-dune .l-sky .in, .px-hero.px-dune .l-sky img { object-position: 30% 30%; }
+.px-hero.px-dune .l-hills { bottom: 8%; width: max(102vw, 150svh); margin-left: calc(max(102vw, 150svh) / -2); }
+.px-hero.px-dune .l-book { bottom: -22%; width: max(104vw, 160svh); margin-left: calc(max(104vw, 160svh) / -2); }
 .px-hero .h-title { position: absolute; left: max(5vw, 20px); right: max(5vw, 20px); top: clamp(80px, 13vh, 140px); color: var(--px-paper); z-index: 3; }
 .px-hero .h-title h1 { font: italic 600 clamp(80px, 15.5vw, 250px)/.86 var(--disp); letter-spacing: -.03em; }
 .px-hero .h-title h1 { text-shadow: 0 2px 24px rgba(14, 13, 12, .45); }

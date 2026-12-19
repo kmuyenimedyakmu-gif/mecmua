@@ -347,6 +347,13 @@
     var t = st === 'on' ? 'Duraklat' : st === 'loading' ? 'Bağlanıyor…' : (cls === 'px-live' ? 'Dinle' : 'Canlı yayını dinle');
     return cls === 'px-live' ? 'Yeni Medya FM · ' + t : t;
   }
+  // Sayıya özel kapak katmanları; listede olmayan sayılar derginin sabit kapağını kullanır.
+  var PXL = {
+    std: { sky: 'img/px/sky.webp', mid: 'img/px/hills.webp', front: 'img/px/book.webp',
+      alt: 'Açık bir derginin sayfaları kuşlara dönüşüp ay ışığında tepedeki radyo kulesine doğru uçuyor' },
+    14: { cls: 'px-dune', sky: 'img/s14/sky.webp', mid: 'img/s14/dunes.webp', front: 'img/s14/walker.webp',
+      alt: 'İki aylı bir çöl göğü altında kum tepesinin sırtında yürüyen pelerinli bir yolcu, arkasında bir deve kervanı ve önünde kumun altında bir şeyin kıpırdadığını gösteren dev halkalar' }
+  };
   function vCover() {
     var iss = currentIssue(); if (!iss) return notFound();
     var lead = art(iss.lead);
@@ -367,10 +374,11 @@
       (kitap ? '<a href="#pxkitap" data-act="pxTo" data-id="pxkitap">Kitap</a>' : '') + '</nav>' +
       '<a class="icon-btn" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>' + pxLive('px-live') + '</div></header>';
     // kapak
-    h += '<section class="px-hero" id="pxhero" aria-label="Kapak, Sayı ' + iss.no + '">' +
-      '<div class="ly l-sky"><div class="in"><img src="img/px/sky.webp" alt=""></div></div>' +
-      '<div class="ly l-hills"><div class="in"><img src="img/px/hills.webp" alt=""></div></div>' +
-      '<div class="ly l-book"><div class="in"><img src="img/px/book.webp" alt="Açık bir derginin sayfaları kuşlara dönüşüp ay ışığında tepedeki radyo kulesine doğru uçuyor"></div></div>' +
+    var LY = PXL[iss.no] || PXL.std;
+    h += '<section class="px-hero' + (LY.cls ? ' ' + LY.cls : '') + '" id="pxhero" aria-label="Kapak, Sayı ' + iss.no + '">' +
+      '<div class="ly l-sky"><div class="in"><img src="' + LY.sky + '" alt=""></div></div>' +
+      '<div class="ly l-hills"><div class="in"><img src="' + LY.mid + '" alt=""></div></div>' +
+      '<div class="ly l-book"><div class="in"><img src="' + LY.front + '" alt="' + esc(LY.alt) + '"></div></div>' +
       '<div class="h-title"><h1>Mecmua</h1><div class="h-meta"><span><b>Sayı ' + iss.no + '</b> · ' + esc(iss.date) + '</span>' +
       '<span>' + esc(iss.title || 'Yeni Medya öğrencilerinin haftalık dergisi') + '</span></div></div>' +
       '<div class="cue"><span>Sayfayı çevirin</span><i></i></div><div class="h-iris"></div></section>';
