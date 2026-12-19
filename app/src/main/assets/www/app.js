@@ -274,7 +274,7 @@
     }).join('');
   }
   var ALLOWED = { P: 1, H3: 1, B: 1, STRONG: 1, I: 1, EM: 1, BLOCKQUOTE: 1, A: 1, FIGURE: 1, FIGCAPTION: 1, IMG: 1, BR: 1 };
-  var IMG_OK = /^(data:image\/|img\/|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/)/i;
+  var IMG_OK = /^(data:image\/|img\/|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/|https:\/\/kmuyenimedyakmu-gif\.github\.io\/mecmua\/img\/)/i;
   function sanitize(html) {
     var tpl = document.createElement('template'); tpl.innerHTML = html || '';
     $all('*', tpl.content).reverse().forEach(function (el) {
@@ -759,7 +759,7 @@
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.7' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.8' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
