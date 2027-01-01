@@ -79,6 +79,8 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: var(--nav-h); background: var(--paper); border-top: 1px solid var(--rule); display: flex; max-width: 560px; margin: 0 auto; }
 .nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--muted); }
 .nav a.on { color: var(--accent); }
+.nav a { position: relative; }
+.nav-n { position: absolute; top: 5px; left: calc(50% + 5px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; line-height: 17px; font-weight: 600; text-align: center; }
 
 /* ---------- butonlar */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 48px; padding: 0 20px; border-radius: 4px; font-family: var(--sans); font-weight: 500; font-size: 16px; line-height: 22px; }

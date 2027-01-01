@@ -78,7 +78,8 @@
       ME.user = s ? s.user : null;
       if (!ME.user) { ME.profile = null; ME.ready = true; return; }
       return sb.from('profiles').select('*').eq('id', ME.user.id).maybeSingle().then(function (p) {
-        ME.profile = p.data || { id: ME.user.id, email: ME.user.email, role: 'aday' };
+        // bağlantı hatasında eldeki profil kalsın; editör bir an aday gibi görünmesin
+        if (!(p.error && ME.profile && ME.profile.id === ME.user.id)) ME.profile = p.data || { id: ME.user.id, email: ME.user.email, role: 'aday' };
         ME.ready = true;
       });
     });
@@ -138,6 +139,23 @@
   function loadItem(id) { return sb.from('items').select(ITEM_COLS).eq('id', id).maybeSingle().then(q); }
   function loadDesk() { return sb.from('desk').select('*').eq('id', 1).maybeSingle().then(q); }
   function loadPeople() { return sb.from('profiles').select('*').in('role', ['aday', 'yazar']).order('created_at', { ascending: false }).then(q); }
+  // Bekleyen yazar başvuruları: editör hangi sayfada olursa olsun sayısını görsün
+  function applicants() { return (W.people || []).filter(function (p) { return p.role === 'aday' && p.full_name; }); }
+  function unfinished() { return (W.people || []).filter(function (p) { return p.role === 'aday' && !p.full_name; }); }
+  var peopleAt = 0;
+  function watchPeople(force) {
+    if (!isEditor() || loading.people || retryAt.people > Date.now()) return;
+    if (!force && W.people !== undefined) return;
+    if (Date.now() - peopleAt < 15000 && W.people !== undefined) return;
+    loading.people = true;
+    loadPeople().then(function (v) {
+      var before = applicants().length, same = JSON.stringify(W.people) === JSON.stringify(v), r = route();
+      W.people = v; loading.people = false; peopleAt = Date.now();
+      if (same) return;
+      if (/^(yaz|profil|editor)$/.test(r[0]) && !r[1]) render(false);
+      else if (before !== applicants().length) $all('.nav a[data-tab="/profil"]').forEach(function (a) { a.innerHTML = tabInner('profil', 'Profil'); });
+    }).catch(function () { loading.people = false; retryAt.people = Date.now() + 8000; });
+  }
   function cachedItem(id) {
     var key = 'item:' + id;
     if (W[key] !== undefined) return W[key];
@@ -244,10 +262,15 @@
       (opts.right || '') + (opts.progress ? '<div class="progress" id="progress"></div>' : '') + '</header>';
   }
   function searchBtn() { return '<a class="icon-btn" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>'; }
+  function tabInner(key, label) {
+    var n = key === 'profil' && isEditor() ? applicants().length : 0;
+    return I[key] + (n ? '<b class="nav-n" aria-label="' + n + ' yazar başvurusu bekliyor">' + n + '</b>' : '') + '<span>' + label + '</span>';
+  }
   function nav(active) {
+    watchPeople();
     var tabs = [['kapak', '/', 'Kapak'], ['bolumler', '/bolumler', 'Bölümler'], ['arsiv', '/arsiv', 'Arşiv'], ['yaz', '/yaz', 'Yaz'], ['profil', '/profil', 'Profil']];
     return '<nav class="nav">' + tabs.map(function (t) {
-      return '<a href="#' + t[1] + '" data-tab="' + t[1] + '" class="' + (active === t[0] ? 'on' : '') + '">' + I[t[0]] + '<span>' + t[2] + '</span></a>';
+      return '<a href="#' + t[1] + '" data-tab="' + t[1] + '" class="' + (active === t[0] ? 'on' : '') + '">' + tabInner(t[0], t[2]) + '</a>';
     }).join('') + '</nav>';
   }
   // yazar fotoğrafı; fotoğraf yoksa baş harf yerine sade bir siluet
@@ -736,7 +759,11 @@
         '<div class="grow gap4"><div class="h18">' + esc(p.full_name || p.email) + '</div><div class="meta">' + esc(p.class_info || 'Bölüm ve sınıf eklenmedi') + '</div>' +
         '<div class="ui14" style="color:var(--accent);font-weight:500">' + (p.img && p.bio ? 'Yazar profilini düzenle' : 'Fotoğraf ve kısa tanıtım ekle') + '</div></div>' + I.ileri + '</a>';
     }
-    if (isEditor()) h += '<a class="setting mt8" href="#/editor" data-go="/editor" style="color:var(--accent);font-weight:500"><span>Editör masası</span><span class="row" style="gap:4px;color:var(--muted)">Editör ' + I.ileri + '</span></a>';
+    if (isEditor()) {
+      var bekleyen = applicants().length;
+      h += '<a class="setting mt8" href="#/editor" data-go="/editor" style="color:var(--accent);font-weight:500"><span>Editör masası</span><span class="row" style="gap:6px;align-items:center;color:var(--muted)">' +
+        (bekleyen ? '<span class="tag red">' + bekleyen + ' başvuru</span>' : 'Editör') + ' ' + I.ileri + '</span></a>';
+    }
     h += '<h2 class="h24 mt24">Kaydedilenler</h2><div class="list mt8">' +
       (S.saved.length ? S.saved.map(function (id) { var a = art(id); return a ? articleRow(a, { meta: esc(a.date) + ' · ' + a.mins + ' dk okuma' }) : ''; }).join('') : emptyBox('Henüz kaydettiğin yazı yok', 'Bir yazıyı okurken “Kaydet”e dokun.')) + '</div>';
     h += '<h2 class="h24 mt24">Takip ettiklerim</h2><div class="list mt8">' +
@@ -759,7 +786,7 @@
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.8' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.9' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
@@ -803,7 +830,7 @@
       h += '<h1 class="h32 mt8">Yazar girişi</h1><p class="dek sm mt8">Mecmua’ya yazmak için üniversite e-postanla giriş yap. Şifre yok; e-postana bir giriş kodu gelecek.</p>' +
         '<label class="field mt24"><span>Üniversite e-postası</span><input class="input" id="lemail" type="email" inputmode="email" autocomplete="email" placeholder="ad.soyad@ogr.kmu.edu.tr" value="' + esc(LOGIN.email || S.loginEmail) + '"></label>' +
         '<button class="btn primary block mt16" data-act="sendCode">Giriş kodu gönder</button>' +
-        '<div class="note mt16">Yeni yazarları editör onaylar. İlk girişinden sonra başvurun editöre iletilir; onaylanınca yazı gönderebilirsin.</div>';
+        '<div class="note mt16">Yeni yazarları editör onaylar. Kodla girip adını ve sınıfını kaydedince başvurun editöre iletilir; onaylanınca yazı gönderebilirsin.</div>';
     } else if (LOGIN.step === 'code') {
       h += '<h1 class="h32 mt8">Kodu gir</h1><p class="dek sm mt8">' + esc(LOGIN.email) + ' adresine bir e-posta gönderdik. İçindeki kodu yaz ya da e-postadaki bağlantıya bu telefondan dokun.</p>' +
         '<label class="field mt24"><span>Giriş kodu</span><input class="input" id="lcode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="••••••" style="font-size:24px;letter-spacing:.3em;text-align:center"></label>' +
@@ -811,7 +838,7 @@
         '<div class="row between mt16"><button class="link" data-act="changeEmail">E-postayı değiştir</button><button class="link" data-act="sendCode" id="resend">Kodu yeniden gönder</button></div>' +
         '<p class="meta mt16">E-posta birkaç dakika içinde gelmezse gereksiz (spam) klasörüne de bak.</p>';
     } else {
-      h += '<h1 class="h32 mt8">Kendini tanıt</h1><p class="dek sm mt8">Yazıların bu adla yayımlanacak.</p>' +
+      h += '<h1 class="h32 mt8">Kendini tanıt</h1><p class="dek sm mt8">Yazıların bu adla yayımlanacak.' + (role() === 'aday' ? ' Kaydedince yazar başvurun editöre gider.' : '') + '</p>' +
         '<div class="gap16 mt24"><label class="field"><span>Ad soyad</span><input class="input" id="pname" autocomplete="name" value="' + esc(ME.profile && ME.profile.full_name || '') + '"></label>' +
         '<label class="field"><span>Bölüm ve sınıf</span><input class="input" id="pclass" placeholder="Yeni Medya ve İletişim, 2. sınıf" value="' + esc(ME.profile && ME.profile.class_info || '') + '"></label></div>' +
         '<button class="btn primary block mt24" data-act="saveProfile">Kaydet ve devam et</button>';
@@ -865,6 +892,8 @@
     if (!ready) return h + loadingBox() + '</div>' + nav('yaz');
     if (!ME.profile.img) h += '<a class="card row mt16" style="align-items:center;gap:12px;text-decoration:none;color:inherit" href="#/profil/duzenle" data-go="/profil/duzenle">' + face('', 48) +
       '<div class="grow"><div class="ui14" style="font-weight:500">Yazar profiline fotoğraf ekle</div><div class="meta">Okurlar yazılarının altında seni fotoğrafınla görsün.</div></div>' + I.ileri + '</a>';
+    var basvuru = isEditor() ? applicants().length : 0;
+    if (basvuru) h += '<a class="note mt16" style="display:block;text-decoration:none" href="#/editor" data-go="/editor"><b>' + basvuru + ' öğrenci yazar onayını bekliyor.</b> Başvuruları görmek için dokun.</a>';
     var items = (W.mine ? W.mine.order : []).map(function (id) { return W.mine[id]; });
     var tabs = [['hepsi', 'Tümü'], ['taslak', 'Taslaklar'], ['editorde', 'Editörde'], ['duzeltme', 'Düzeltme istendi'], ['yayinda', 'Yayında']];
     function inTab(it, t) { return t === 'hepsi' || it.status === t || (t === 'editorde' && /incelemede|onaylandi/.test(it.status)); }
@@ -1100,8 +1129,20 @@
   function vDesk() {
     var g = editorGate('Editör masası', '/profil'); if (g) return g;
     var r1 = need('desk', loadDeskItems), r2 = need('deskRow', loadDesk), r3 = need('people', loadPeople);
-    var h = topbar('Editör masası', { back: '/profil', sans: true }) + '<div class="screen pad" style="padding-top:20px"><div class="label">Editör hesabı</div><h1 class="h32 mt8">Gelen yazılar</h1>';
+    var h = topbar('Editör masası', { back: '/profil', sans: true }) + '<div class="screen pad" style="padding-top:20px"><div class="label">Editör hesabı</div>';
     if (!(r1 && r2 && r3)) return h + loadingBox() + '</div>';
+    // bekleyen başvuru varsa sayfanın en üstünde durur
+    var cands = applicants(), half = unfinished();
+    var halfBox = half.length ? '<div class="card mt12"><div class="ui14" style="font-weight:500">Başvurusu yarım kalanlar (' + half.length + ')</div>' +
+      '<p class="meta mt4">Giriş kodu istediler ama adlarını henüz kaydetmediler. Kaydedince başvuruları onayına düşer.</p>' +
+      half.map(function (p) { return '<div class="meta mt4" style="word-break:break-all;color:var(--ink)">' + esc(p.email || '') + '</div>'; }).join('') + '</div>' : '';
+    if (cands.length) {
+      h += '<h1 class="h32 mt8">Yazar başvuruları</h1><p class="dek sm mt8">' + cands.length + ' öğrenci onayını bekliyor.</p><div class="list mt8">' + cands.map(function (p) {
+        return '<div class="item" style="align-items:flex-start">' + face(p.img, 48) + '<div class="grow"><div class="h18">' + esc(p.full_name) + '</div>' +
+          '<div class="meta" style="word-break:break-all">' + esc(p.email || '') + '</div>' + (p.class_info ? '<div class="meta">' + esc(p.class_info) + '</div>' : '') +
+          '<div class="row mt8" style="gap:8px"><button class="btn outline sm" data-act="rejectWriter" data-id="' + p.id + '">Reddet</button><button class="btn primary sm" data-act="approveWriter" data-id="' + p.id + '">Yazar olarak onayla</button></div></div></div>';
+      }).join('') + '</div>' + halfBox + '<h2 class="h32 mt32">Gelen yazılar</h2>';
+    } else h += '<h1 class="h32 mt8">Gelen yazılar</h1>';
     var all = W.desk.order.map(function (id) { return W.desk[id]; }), f = S.deskFilter;
     var filters = [['hepsi', 'Tümü'], ['editorde', 'Yeni'], ['incelemede', 'İncelemede'], ['onaylandi', 'Onaylandı'], ['duzeltme', 'Yazarda'], ['taslak', 'Taslaklar']];
     var lbl = { editorde: ['Yeni', 'red'], incelemede: ['İncelemede', 'ink'], onaylandi: ['Onaylandı', 'green'], duzeltme: ['Düzeltme istendi', ''], taslak: ['Taslak', ''] };
@@ -1145,14 +1186,9 @@
         '<p class="meta mt8">Yayımlayınca sayı bütün okurların kapağına çıkar, önceki sayı arşive geçer.</p></div>';
     }
 
-    var cands = W.people.filter(function (p) { return p.role === 'aday' && p.full_name; });
     var writers = W.people.filter(function (p) { return p.role === 'yazar'; });
-    h += '<h2 class="h24 mt32">Yazar başvuruları</h2><div class="list mt8">' +
-      (cands.length ? cands.map(function (p) {
-        return '<div class="item" style="align-items:flex-start">' + face(p.img, 48) + '<div class="grow"><div class="h18">' + esc(p.full_name) + '</div>' +
-          '<div class="meta" style="word-break:break-all">' + esc(p.email || '') + '</div>' + (p.class_info ? '<div class="meta">' + esc(p.class_info) + '</div>' : '') +
-          '<div class="row mt8" style="gap:8px"><button class="btn outline sm" data-act="rejectWriter" data-id="' + p.id + '">Reddet</button><button class="btn primary sm" data-act="approveWriter" data-id="' + p.id + '">Yazar olarak onayla</button></div></div></div>';
-      }).join('') : emptyBox('Bekleyen başvuru yok', 'Öğrenciler giriş yapıp adını yazınca başvurusu burada görünür.')) + '</div>';
+    if (!cands.length) h += '<h2 class="h24 mt32">Yazar başvuruları</h2><div class="list mt8">' +
+      emptyBox('Bekleyen başvuru yok', 'Öğrenciler giriş yapıp adını yazınca başvurusu bu sayfanın en üstünde görünür.') + '</div>' + halfBox;
     h += '<h2 class="h24 mt24">Yazarlar</h2><div class="list mt8">' +
       (writers.length ? writers.map(function (p) {
         return '<div class="item" style="align-items:center">' + face(p.img, 48) + '<div class="grow"><div class="h18">' + esc(p.full_name || p.email) + '</div>' +
@@ -1243,6 +1279,7 @@
       } else flushSave(leftId);
     }
     if (fromNav && p === 'yaz' && !r[1]) markStale('mine');
+    if (fromNav && (p === 'yaz' || p === 'profil') && !r[1]) watchPeople(true);
     if (fromNav && p === 'profil' && r[1] === 'duzenle') PE = null;
     if (fromNav && p === 'editor' && !r[1]) markStale('desk', 'deskRow', 'people');
     if (fromNav && /^(yaz|editor)$/.test(p) && r[2] && r[1] !== 'duzenle') markStale('item:' + r[2]);
@@ -1345,7 +1382,7 @@
     asReader: function () { S.onboarded = true; save(); replace('/'); },
     toLogin: function () { S.onboarded = true; save(); LOGIN.step = 'email'; go('/giris'); },
     sendCode: function (t) {
-      var inp = $('#lemail'), email = ((inp && inp.value) || LOGIN.email || '').trim().toLocaleLowerCase('tr-TR');
+      var inp = $('#lemail'), email = ((inp && inp.value) || LOGIN.email || '').trim().replace(/İ/g, 'i').toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Geçerli bir e-posta adresi yaz.'); return; }
       if (Date.now() - LOGIN.sentAt < 60000 && LOGIN.email === email) { toast('Yeni kod için bir dakika bekle.'); return; }
       busy(t, true);
@@ -1374,6 +1411,7 @@
       sb.from('profiles').update({ full_name: name, class_info: cls }).eq('id', ME.user.id).select('*').maybeSingle().then(function (r) {
         busy(t, false);
         if (r.error) { toast(errText(r.error)); return; }
+        if (!r.data) { toast('Başvurun kaydedilemedi. Çıkış yapıp yeniden giriş yap.'); return; }
         ME.profile = r.data; LOGIN.step = 'email'; replace('/yaz');
         if (ME.profile.role === 'aday') toast('Başvurun editöre iletildi.');
       });
@@ -1674,5 +1712,6 @@
     var r = route();
     if (r[0] === 'yaz' && !r[1]) { markStale('mine'); render(false); }
     if (r[0] === 'editor' && !r[1]) { markStale('desk', 'deskRow', 'people'); render(false); }
+    else watchPeople(true);
   });
 })();
