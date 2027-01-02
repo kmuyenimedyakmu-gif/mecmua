@@ -277,7 +277,7 @@
   var SILUET = '<svg viewBox="0 0 24 24" width="58%" height="58%" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8.4" r="4.3"/><path d="M3.4 21.5c.8-4.6 4.3-7.4 8.6-7.4s7.8 2.8 8.6 7.4z"/></svg>';
   function face(img, size) {
     var cls = 'avatar' + (size ? ' s' + size : '');
-    if (img && /^(img\/|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/)/i.test(img)) return '<img class="' + cls + '" src="' + esc(img) + '" alt="">';
+    if (img && /^(img\/|https:\/\/[a-z0-9]+\.supabase\.co\/storage\/|https:\/\/kmuyenimedyakmu-gif\.github\.io\/mecmua\/img\/)/i.test(img)) return '<img class="' + cls + '" src="' + esc(img) + '" alt="">';
     return '<span class="' + cls + ' bos">' + SILUET + '</span>';
   }
   function avatar(id, size, imgOverride) {
@@ -415,8 +415,8 @@
       (kitap ? '<a href="#pxkitap" data-act="pxTo" data-id="pxkitap">Kitap</a>' : '') + '</nav>' +
       '<a class="icon-btn" href="#/ara" data-go="/ara" aria-label="Ara">' + I.ara + '</a>' + pxLive('px-live') + '</div></header>';
     // kapak
-    var LY = pxLayers(iss);
-    h += '<section class="px-hero' + (LY.cls ? ' ' + LY.cls : '') + '" id="pxhero" aria-label="Kapak, Sayı ' + iss.no + '">' +
+    var LY = pxLayers(iss), sinema = window.MecmuaSinema && MecmuaSinema.uygun(LY);
+    h += sinema ? MecmuaSinema.html(LY, iss, esc) : '<section class="px-hero' + (LY.cls ? ' ' + LY.cls : '') + '" id="pxhero" aria-label="Kapak, Sayı ' + iss.no + '">' +
       '<div class="ly l-sky"><div class="in"><img src="' + esc(LY.sky) + '" alt=""' + pxCss({ 'object-position': LY.sky_pos }) + '></div></div>' +
       '<div class="ly l-hills"' + pxCss(pxBox(LY.mid_w, LY.mid_b)) + '><div class="in"><img src="' + esc(LY.mid) + '" alt=""></div></div>' +
       '<div class="ly l-book"' + pxCss(pxBox(LY.front_w, LY.front_b)) + '><div class="in"><img src="' + esc(LY.front) + '" alt="' + esc(LY.alt || '') + '"></div></div>' +
@@ -522,20 +522,25 @@
   }
   function pxSolid() {
     var hd = $('#pxhd'), hero = $('#pxhero'); if (!hd || !hero) return;
-    var lim = pxMotionOk() ? window.innerHeight * 1.05 : hero.offsetHeight - 80;
+    var yol = $('#pxyol');
+    var lim = yol ? yol.offsetHeight - 120 : pxMotionOk() ? window.innerHeight * 1.05 : hero.offsetHeight - 80;
     hd.classList.toggle('solid', window.scrollY > lim);
   }
   function bindCover(fromNav) {
     PX.ac = window.AbortController ? new AbortController() : null;
     var opt = PX.ac ? { passive: true, signal: PX.ac.signal } : { passive: true };
     window.addEventListener('scroll', pxSolid, opt); pxSolid();
+    var sinema = !!$('#pxyol');
+    if (sinema) MecmuaSinema.canlandir(PX.ac ? PX.ac.signal : null, pxMotionOk());
     if (!pxMotionOk()) return;
     var G = window.gsap, ST = window.ScrollTrigger;
     G.registerPlugin(ST);
     ST.config({ ignoreMobileResize: true });
     var hover = window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
     PX.ctx = G.context(function () {
-      if (!PX.intro && fromNav !== 'skip') {
+      if (sinema) {
+        MecmuaSinema.hareket(G, !PX.sinema && window.scrollY < 40, hover, PX.ac ? PX.ac.signal : null); PX.sinema = PX.intro = true;
+      } else if (!PX.intro && fromNav !== 'skip') {
         PX.intro = true;
         G.timeline()
           .from('.l-sky .in', { scale: 1.25, duration: 2.2, ease: 'power3.out' })
@@ -545,14 +550,14 @@
           .from('.h-meta', { opacity: 0, y: 20, duration: 1 }, '<.4');
       }
       // kapak: derinlik ve sayfaya açılan iris
-      G.timeline({ scrollTrigger: { trigger: '#pxhero', start: 'top top', end: '+=140%', scrub: .6, pin: true } })
+      if (!sinema) G.timeline({ scrollTrigger: { trigger: '#pxhero', start: 'top top', end: '+=140%', scrub: .6, pin: true } })
         .to('.l-sky', { yPercent: 10, scale: 1.06, ease: 'none' }, 0)
         .to('.l-hills', { yPercent: -12, ease: 'none' }, 0)
         .to('.l-book', { yPercent: -26, scale: 1.3, ease: 'none' }, 0)
         .to('.h-title', { yPercent: -70, opacity: 0, ease: 'none' }, 0)
         .to('.cue', { opacity: 0, ease: 'none' }, 0)
         .fromTo('.h-iris', { clipPath: 'ellipse(140% 0% at 50% 100%)' }, { clipPath: 'ellipse(140% 160% at 50% 100%)', ease: 'power2.in', duration: .5 }, .5);
-      if (hover) {
+      if (hover && !sinema) {
         var L = [['.l-sky .in', 10], ['.l-hills .in', 22], ['.l-book .in', 40]].map(function (x) {
           var el = $(x[0]); return [G.quickTo(el, 'x', { duration: 1, ease: 'power3' }), G.quickTo(el, 'y', { duration: 1, ease: 'power3' }), x[1]];
         });
@@ -786,7 +791,7 @@
     h += '</div><h2 class="h24 mt24">Ayarlar</h2><div class="mt8">' +
       '<button class="setting" data-act="textsize"><span>Yazı boyutu</span><span class="muted">' + ['Varsayılan', 'Büyük', 'Çok büyük'][S.textSize] + '</span></button>' +
       '<button class="setting" data-act="refresh"><span>Yeni sayıları denetle</span>' + I.ileri + '</button></div>' +
-      '<p class="meta mt24">Mecmua 0.9' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
+      '<p class="meta mt24">Mecmua 0.10' + (IN_APP ? '' : ' · web') + ' · ' + (C.from === 'sunucu' ? 'İçerik güncel.' : 'Örnek içerik gösteriliyor; sunucuya bağlanınca güncellenir.') + '</p>';
     return h + '</div>' + nav('profil');
   }
 
